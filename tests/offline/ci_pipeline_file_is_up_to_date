@@ -1,0 +1,5 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+# the committed .gitlab-ci.yml is what ci_pipeline writes for the images of now
+${ROOT}/usecases ci_pipeline_yaml | diff -u ${ROOT}/.gitlab-ci.yml - || fail ".gitlab-ci.yml is out of date: run ./usecases ci_pipeline and commit it"

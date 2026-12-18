@@ -1,0 +1,13 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+mkdir ${SANDBOX}/other && echo 'FROM debian' > ${SANDBOX}/other/Dockerfile && echo 2.0.0 > ${SANDBOX}/other/version
+${HELPER} ci_pipeline
+yaml=$(cat ${SANDBOX}/.gitlab-ci.yml)
+for job in publish:img weekly:img publish:other weekly:other
+do
+	grep -qx "$job:" <<< "$yaml" || fail "no job $job"
+done
+grep -qF -- "- ./usecases ci_ensure other" <<< "$yaml" || fail "publish:other does not publish other alone"
+grep -qF -- "- ./usecases ci_weekly img" <<< "$yaml" || fail "weekly:img does not rebuild img alone"

@@ -63,7 +63,8 @@ regenerate_dns_zone_docker()
 	then
 
 		{
-			cat << EOF 
+			# <<- strips the tabs: a line of a zone file that starts with blank is not a directive
+			cat <<- EOF
 	\$ORIGIN ${DNS_CORE_ZONE_NAME}.
 	\$TTL 3600
 	@   IN  SOA ns1.${DNS_CORE_ZONE_NAME}. admin.${DNS_CORE_ZONE_NAME}. (

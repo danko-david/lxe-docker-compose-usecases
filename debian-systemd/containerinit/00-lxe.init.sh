@@ -87,7 +87,7 @@ then
     cd /bin && curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl" && chmod 755 kubectl
 fi
 
-# TODO
+# not verified in a container yet, see TASK-3 of the backlog
 if chkreq xrdp
 then
     pkginst systemd xrdp xserver-xorg dbus-x11
@@ -99,14 +99,14 @@ then
     pkginst xfce4 xfce4-goodies
 fi
 
-# TODO
+# not verified in a container yet, see TASK-3 of the backlog
 if chkreq flatpak
 then
     pkginst flatpak
     flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 fi
 
-# TODO
+# not verified in a container yet, see TASK-3 of the backlog
 if chkreq snap
 then
     pkginst snap snapd

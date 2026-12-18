@@ -1,3 +1,7 @@
+1.1.1:
+	- Fix: the zone of DNS_CORE_ZONE_NAME was not read ("not a TTL: $ORIGIN"), so no container name and no record of DNS_CORE_EXTRA_DATA was served; only mounted zone files worked.
+	- README: what it serves with and without the Docker socket and the zone name, examples for container names, extra records, a forwarding base, static zones and chaining; the label is dns_names.
+
 1.1.0:
 	- dns_mode.delegated renamed to dns_mode.forwarded to align to proper technical solution.
 	- Multiple configurration mode:

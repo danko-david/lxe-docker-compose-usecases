@@ -1,0 +1,17 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+mkdir ${SANDBOX}/bare && echo 'FROM debian' > ${SANDBOX}/bare/Dockerfile && echo 1.0.0 > ${SANDBOX}/bare/version
+${HELPER} ci_pipeline
+# the job of img: from its name to the next blank line
+job=$(sed -n '/^publish:img:$/,/^$/p' ${SANDBOX}/.gitlab-ci.yml)
+grep -qF "        - 'img/**/*'" <<< "$job" || fail "publish:img does not run when img changed"
+grep -qF "        - 'usecases'" <<< "$job" || fail "publish:img does not run when the helper changed"
+grep -qF "      when: manual" <<< "$job" || fail "publish:img cannot be started by hand"
+grep -qF "        - 'README.md'" <<< "$job" && fail "img has a README of its own, the repository's does not concern it"
+bare=$(sed -n '/^publish:bare:$/,/^$/p' ${SANDBOX}/.gitlab-ci.yml)
+grep -qF "        - 'README.md'" <<< "$bare" || fail "bare shows the repository's README on Docker Hub, a change of it must publish bare"
+# a schedule runs only the weekly jobs
+weekly=$(sed -n '/^weekly:img:$/,/^$/p' ${SANDBOX}/.gitlab-ci.yml)
+grep -qF 'if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH' <<< "$weekly" || fail "weekly:img is not the schedule's"
