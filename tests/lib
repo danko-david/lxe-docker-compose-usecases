@@ -6,6 +6,11 @@ HELPER_NAME=usecases
 set -e
 cd ${ROOT}
 
+# the settings the helper reads, as a pipeline job gets them from its CI variables: cleared, so a
+# test starts from the defaults and sets only what it is about
+unset DOCKERHUB_USERNAME DOCKERHUB_PASSWORD DOCKERHUB_NAMESPACE DOCKERHUB_API DOCKERHUB_LINK_BASE \
+	GITLAB_DOCKER_REGISTRY CI_JOB_TOKEN NOT_LATEST FORCE_BUILD_IMAGE
+
 fail()
 {
 	echo "$@" >&2
@@ -35,7 +40,6 @@ make_sandbox()
 	export FAKE_CURL_LOG=${SANDBOX_TMP}/curl.log
 	export PATH=${ROOT}/tests/fake:$PATH
 	touch ${FAKE_DOCKER_LOG} ${FAKE_CURL_LOG}
-	unset DOCKERHUB_USERNAME DOCKERHUB_PASSWORD GITLAB_DOCKER_REGISTRY NOT_LATEST FORCE_BUILD_IMAGE
 }
 
 docker_was_called()
