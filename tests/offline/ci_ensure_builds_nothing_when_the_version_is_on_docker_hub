@@ -1,0 +1,12 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=secret ${HELPER} ci_ensure
+
+docker_was_called "^manifest inspect lxeu/img:1.0.0$" || fail "did not look for the version on Docker Hub"
+if docker_was_called "^(build|push) "
+then
+	fail "the version is published but something was built or pushed: $(cat ${FAKE_DOCKER_LOG})"
+fi

@@ -1,0 +1,16 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+# the version is not on Docker Hub yet
+export FAKE_DOCKER_FAIL="^manifest inspect"
+DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=secret ${HELPER} ci_ensure
+
+docker_was_called "^login -u lxeu --password-stdin$" || fail "did not log in to Docker Hub"
+docker_was_called "^build -t img:1.0.0 .*/img$" || fail "img was not built"
+for tag in 1.0.0 latest
+do
+	docker_was_called "^tag img:1.0.0 lxeu/img:$tag$" || fail "the built image was not named lxeu/img:$tag"
+	docker_was_called "^push lxeu/img:$tag$" || fail "lxeu/img:$tag was not pushed"
+done

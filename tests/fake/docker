@@ -1,0 +1,11 @@
+#!/bin/bash
+
+# Stands in for docker in the offline tests. Writes the arguments of every call
+# into FAKE_DOCKER_LOG and fails for calls that match FAKE_DOCKER_FAIL.
+
+echo "$*" >> ${FAKE_DOCKER_LOG}
+
+if [ ! -z "$FAKE_DOCKER_FAIL" ] && grep -qP -- "$FAKE_DOCKER_FAIL" <<< "$*"
+then
+	exit 1
+fi

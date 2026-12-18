@@ -1,0 +1,8 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=secret ${HELPER} ci_ensure
+
+curl_was_called "-X PATCH .*/v2/repositories/lxeu/img/$" || fail "the description of lxeu/img was not sent"

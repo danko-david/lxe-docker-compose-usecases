@@ -1,0 +1,38 @@
+#!/bin/bash
+
+# Stands in for curl in the offline tests, for the Docker Hub API. Writes every
+# call into FAKE_CURL_LOG (headers given as @file are written out), keeps a body
+# that comes on stdin in FAKE_CURL_LOG.<end of the URL>.json, answers a login
+# with a token and fails like curl --fail-with-body for calls that match
+# FAKE_CURL_FAIL.
+
+args=()
+for a in "$@"
+do
+	if [[ "$a" == @/* ]] || [[ "$a" == @/dev/fd/* ]]
+	then
+		a=$(cat "${a:1}")
+	fi
+	args+=("$a")
+done
+echo "${args[*]}" >> ${FAKE_CURL_LOG}
+
+url=${@: -1}
+key=$(sed -E 's#^https?://[^/]+/v2/##' <<< "$url" | tr '/' '_')
+if [[ " $* " == *" -d @- "* ]]
+then
+	cat > ${FAKE_CURL_LOG}.${key}.json
+fi
+
+if [ ! -z "$FAKE_CURL_FAIL" ] && grep -qP -- "$FAKE_CURL_FAIL" <<< "${args[*]}"
+then
+	echo '{"detail": "refused by the fake"}'
+	exit 22
+fi
+
+if [[ "$url" == */users/login ]]
+then
+	echo '{"token": "faketoken"}'
+else
+	echo '{}'
+fi

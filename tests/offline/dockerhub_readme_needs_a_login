@@ -1,0 +1,10 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+if out=$(${HELPER} dockerhub_readme 2>&1)
+then
+	fail "succeeded without DOCKERHUB_USERNAME"
+fi
+grep -q "set DOCKERHUB_USERNAME and DOCKERHUB_PASSWORD" <<< "$out" || fail "the missing variables are not named: $out"

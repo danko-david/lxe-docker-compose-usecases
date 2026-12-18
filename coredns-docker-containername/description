@@ -1,0 +1,1 @@
+CoreDNS answering Docker container names with their IPs, plus static and forwarded zones

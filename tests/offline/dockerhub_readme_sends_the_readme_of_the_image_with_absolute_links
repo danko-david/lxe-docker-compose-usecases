@@ -1,0 +1,13 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=secret ${HELPER} dockerhub_readme img
+
+curl_was_called "Authorization: JWT faketoken" || fail "the token of the login was not used"
+body=$(curl_body repositories/lxeu/img/)
+[ "$(jq -r .description <<< "$body")" = "An image for the tests" ] || fail "wrong short description: $body"
+readme=$(jq -r .full_description <<< "$body")
+grep -qF "[the notes](https://github.com/danko-david/lxe-docker-compose-usecases/blob/master/img/NOTES.md)" <<< "$readme" || fail "the relative link was not made absolute: $readme"
+grep -qF "[the site](https://example.com)" <<< "$readme" || fail "an absolute link was changed: $readme"

@@ -1,0 +1,11 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+NOT_LATEST=1 DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=secret ${HELPER} ci_weekly
+
+if docker_was_called "latest"
+then
+	fail "latest was moved: $(cat ${FAKE_DOCKER_LOG})"
+fi

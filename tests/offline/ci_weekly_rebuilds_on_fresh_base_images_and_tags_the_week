@@ -1,0 +1,12 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+tag=1.0.0-$(date +%gw%V)
+DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=secret ${HELPER} ci_weekly
+
+docker_was_called "^build --pull --no-cache -t img:1.0.0 " || fail "the weekly build did not pull fresh base images without cache"
+docker_was_called "^push lxeu/img:$tag$" || fail "lxeu/img:$tag was not pushed"
+docker_was_called "^push lxeu/img:latest$" || fail "latest was not moved to the weekly build"
+curl_was_called "-X PATCH .*/v2/repositories/lxeu/img/$" || fail "the description was not sent"

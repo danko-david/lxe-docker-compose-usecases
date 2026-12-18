@@ -1,0 +1,10 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+export FAKE_DOCKER_FAIL="^manifest inspect"
+GITLAB_DOCKER_REGISTRY=registry.gitlab.example CI_JOB_TOKEN=job ${HELPER} ci_ensure
+
+docker_was_called "^login registry.gitlab.example -u gitlab-ci-token --password-stdin$" || fail "did not log in with the job token"
+docker_was_called "^push registry.gitlab.example/img:1.0.0$" || fail "the version was not pushed to the GitLab registry"

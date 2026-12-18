@@ -1,0 +1,15 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+export FAKE_DOCKER_FAIL="^(manifest inspect|build )"
+if out=$(DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=secret ${HELPER} ci_ensure 2>&1)
+then
+	fail "ci_ensure succeeded although the build failed"
+fi
+grep -q "The build of img failed" <<< "$out" || fail "the failed build is not named: $out"
+if docker_was_called "^push "
+then
+	fail "pushed after a failed build"
+fi

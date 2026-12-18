@@ -1,0 +1,17 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+${HELPER} ci_ensure
+
+docker_was_called "^build -t img:1.0.0 " || fail "img was not built"
+docker_was_called "^tag img:1.0.0 img:latest$" || fail "the local image was not tagged latest"
+if docker_was_called "^(login|push) "
+then
+	fail "logged in or pushed without a registry: $(cat ${FAKE_DOCKER_LOG})"
+fi
+if [ -s ${FAKE_CURL_LOG} ]
+then
+	fail "called Docker Hub without a login: $(cat ${FAKE_CURL_LOG})"
+fi

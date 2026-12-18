@@ -1,0 +1,15 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+export FAKE_CURL_FAIL="users/login"
+if out=$(DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=wrong ${HELPER} dockerhub_readme 2>&1)
+then
+	fail "succeeded although the login was refused"
+fi
+grep -q "Docker Hub refused the login of lxeu .*refused by the fake.*Check DOCKERHUB_USERNAME and DOCKERHUB_PASSWORD" <<< "$out" || fail "the message does not name the login and the way out: $out"
+if curl_was_called "PATCH"
+then
+	fail "sent the description after a refused login"
+fi

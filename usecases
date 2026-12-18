@@ -1,0 +1,362 @@
+#!/bin/bash
+
+# Linuxengineerings lxe helper script of lxe-docker-compose-usecases
+# Builds and publishes the images of this repository: every directory with a
+# Dockerfile and a version file is one image, named after the directory.
+############################# RH helper functions ##############################
+
+HELPER_ROOT=$(dirname $(readlink -f $0))
+
+# Docker Hub: with DOCKERHUB_USERNAME set, the images go to
+# ${DOCKERHUB_NAMESPACE}/<image> and their descriptions are updated.
+# DOCKERHUB_PASSWORD is a personal access token (read, write, delete).
+DOCKERHUB_NAMESPACE=${DOCKERHUB_NAMESPACE:-lxeu}
+DOCKERHUB_API=${DOCKERHUB_API:-https://hub.docker.com/v2}
+# Where relative links of a README point to on Docker Hub
+DOCKERHUB_LINK_BASE=${DOCKERHUB_LINK_BASE:-https://github.com/danko-david/lxe-docker-compose-usecases/blob/master}
+# GitLab registry of the pipeline (an ecorp infrastructure): when set, the
+# images go to ${GITLAB_DOCKER_REGISTRY}/<image> too, logged in with the job token
+GITLAB_DOCKER_REGISTRY=${GITLAB_DOCKER_REGISTRY:-}
+
+_rh_try_ret_help()
+{
+	if [ ! -z $RH_RUNTIME_REQUEST_HELP ]
+	then
+		echo $1
+		exit 1;
+	fi
+}
+
+############################ RH built-in functions #############################
+
+help()
+{
+	_rh_try_ret_help "Prints help with the list of all annotated functions"
+
+cat <<EOF
+Linuxengineering helper script.
+This is a wrapper script that lets you collect functions for CLI use.
+Specify one function from the following:
+EOF
+	RH_RUNTIME_REQUEST_HELP=true
+
+	for f in ${RH_FUNCTIONS[@]}
+	do
+		# if the command has help
+		if type $f | grep -qzP '{\s+_rh_try_ret_help '
+		then
+			echo -e "\t$f - "$($f)
+		fi
+	done
+}
+
+############################## Images ##########################################
+
+images()
+{
+	_rh_try_ret_help 'Lists the images of this repository and their version: every directory with a Dockerfile and a version file'
+	for v in ${HELPER_ROOT}/*/version
+	do
+		d=$(dirname $v)
+		if [ -f $d/Dockerfile ]
+		then
+			echo "$(basename $d) $(cat $v)"
+		fi
+	done
+}
+
+# $@: image names, all images if none given. Prints them one per line.
+image_names()
+{
+	if [ $# = 0 ]
+	then
+		images | cut -d ' ' -f 1
+		return
+	fi
+
+	for i in "$@"
+	do
+		if [ ! -f "${HELPER_ROOT}/$i/Dockerfile" ] || [ ! -f "${HELPER_ROOT}/$i/version" ]
+		then
+			echo "No image $i here: an image is a directory with a Dockerfile and a version file, see $0 images" >&2
+			return 1
+		fi
+		echo $i
+	done
+}
+
+image_version()
+{
+	cat ${HELPER_ROOT}/$1/version
+}
+
+# Waits for a docker daemon; starts the own one of a CI container that has it
+docker_ready()
+{
+	if docker ps > /dev/null 2>&1
+	then
+		return 0
+	fi
+
+	if command -v service > /dev/null
+	then
+		service docker start
+	fi
+
+	for i in $(seq 30)
+	do
+		if docker ps > /dev/null 2>&1
+		then
+			return 0
+		fi
+		sleep 1
+	done
+
+	docker ps
+	echo "No docker daemon answers (DOCKER_HOST=${DOCKER_HOST:-the default socket}): start it, or give the job the docker socket of the host" >&2
+	return 1
+}
+
+# Logs in to every registry the images go to and prints their name prefixes,
+# one per line. Nothing printed: the images are only built.
+registry_login()
+{
+	if [ ! -z "$GITLAB_DOCKER_REGISTRY" ]
+	then
+		if ! echo "$CI_JOB_TOKEN" | docker login $GITLAB_DOCKER_REGISTRY -u gitlab-ci-token --password-stdin >&2
+		then
+			echo "docker login to the GitLab registry $GITLAB_DOCKER_REGISTRY with the job token failed: is the registry of this GitLab on, and does CI_JOB_TOKEN reach it?" >&2
+			return 1
+		fi
+		echo ${GITLAB_DOCKER_REGISTRY}/
+	fi
+
+	if [ ! -z "$DOCKERHUB_USERNAME" ]
+	then
+		if ! echo "$DOCKERHUB_PASSWORD" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin >&2
+		then
+			echo "docker login to Docker Hub as $DOCKERHUB_USERNAME failed: check DOCKERHUB_USERNAME and DOCKERHUB_PASSWORD" >&2
+			return 1
+		fi
+		echo ${DOCKERHUB_NAMESPACE}/
+	fi
+}
+
+# $1: image, $2: version, $3: registry prefixes. True if every registry has it.
+image_published()
+{
+	for prefix in $3
+	do
+		if ! docker manifest inspect $prefix$1:$2 > /dev/null
+		then
+			return 1
+		fi
+	done
+}
+
+# $1: image, $2: options of docker build. Leaves <image>:<version> in the local docker.
+image_build()
+{
+	if ! docker build $2 -t $1:$(image_version $1) ${HELPER_ROOT}/$1
+	then
+		echo "The build of $1 failed, see its output above" >&2
+		return 1
+	fi
+}
+
+# $1: image, $2: tag, $3: registry prefixes. Names the built image with the tag
+# and with latest (unless NOT_LATEST is set), locally and under every prefix,
+# and pushes the prefixed names.
+image_publish()
+{
+	version=$(image_version $1)
+	tags=$2
+	if [ -z "$NOT_LATEST" ]
+	then
+		tags="$tags latest"
+	fi
+
+	for prefix in "" $3
+	do
+		for tag in $tags
+		do
+			if [ "$prefix$tag" = "$version" ]
+			then
+				continue
+			fi
+			docker tag $1:$version $prefix$1:$tag
+			if [ ! -z "$prefix" ] && ! docker push $prefix$1:$tag
+			then
+				echo "Pushing $prefix$1:$tag failed, see the output above" >&2
+				return 1
+			fi
+		done
+	done
+}
+
+# $1: repository on Docker Hub (namespace/name), $2: short description,
+# $3: README file, $4: URL that relative links of the README are made absolute with
+dockerhub_describe()
+{
+	if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_PASSWORD" ]
+	then
+		echo "No Docker Hub login to update the description of $1: set DOCKERHUB_USERNAME and DOCKERHUB_PASSWORD (a personal access token with read, write and delete scope)" >&2
+		return 1
+	fi
+
+	if [ ${#2} -gt 100 ]
+	then
+		echo "The short description of $1 has ${#2} characters, Docker Hub takes at most 100: shorten it" >&2
+		return 1
+	fi
+
+	if ! command -v jq > /dev/null || ! command -v curl > /dev/null
+	then
+		echo "jq and curl are needed to update the description of $1 on Docker Hub: install them (apt install jq curl)" >&2
+		return 1
+	fi
+
+	if ! answer=$(jq -n --arg u "$DOCKERHUB_USERNAME" --arg p "$DOCKERHUB_PASSWORD" '{username: $u, password: $p}' \
+		| curl -sS --fail-with-body -H 'Content-Type: application/json' -d @- ${DOCKERHUB_API}/users/login)
+	then
+		echo "Docker Hub refused the login of $DOCKERHUB_USERNAME (${DOCKERHUB_API}/users/login): $answer. Check DOCKERHUB_USERNAME and DOCKERHUB_PASSWORD" >&2
+		return 1
+	fi
+	token=$(jq -r .token <<< "$answer")
+
+	if ! answer=$(jq -n --arg d "$2" --arg base "$4/" --rawfile r "$3" \
+			'{description: $d, full_description: ($r | gsub("\\]\\((?!https?:|mailto:|#)"; "](" + $base))}' \
+		| curl -sS --fail-with-body -X PATCH -H @<(echo "Authorization: JWT $token") -H 'Content-Type: application/json' -d @- ${DOCKERHUB_API}/repositories/$1/)
+	then
+		echo "Docker Hub did not take the description of $1 (${DOCKERHUB_API}/repositories/$1/): $answer. The token needs read, write and delete scope, and the repository must exist" >&2
+		return 1
+	fi
+	echo "Docker Hub description of $1 updated from $3"
+}
+
+dockerhub_readme()
+{
+	_rh_try_ret_help 'Sends the short description (<image>/description) and the README (<image>/README.md, else README.md) of the images to Docker Hub. Needs DOCKERHUB_USERNAME and DOCKERHUB_PASSWORD. $1...: image names, all if none'
+	names=$(image_names "$@") || exit 1
+
+	for i in $names
+	do
+		if [ -f ${HELPER_ROOT}/$i/README.md ]
+		then
+			readme=${HELPER_ROOT}/$i/README.md
+			base=${DOCKERHUB_LINK_BASE}/$i
+		else
+			readme=${HELPER_ROOT}/README.md
+			base=${DOCKERHUB_LINK_BASE}
+		fi
+
+		if [ ! -f ${HELPER_ROOT}/$i/description ]
+		then
+			echo "$i has no short description for Docker Hub: write one line of at most 100 characters into $i/description" >&2
+			exit 1
+		fi
+
+		dockerhub_describe ${DOCKERHUB_NAMESPACE}/$i "$(cat ${HELPER_ROOT}/$i/description)" $readme $base || exit 1
+	done
+}
+
+ci_ensure()
+{
+	_rh_try_ret_help 'CI/CD: Builds and publishes every image whose version is not in the registries yet, then updates the Docker Hub descriptions. $1...: image names, all if none'
+	names=$(image_names "$@") || exit 1
+	docker_ready || exit 1
+	prefixes=$(registry_login) || exit 1
+
+	for i in $names
+	do
+		version=$(image_version $i)
+		if [ -z "$FORCE_BUILD_IMAGE" ] && [ ! -z "$prefixes" ] && image_published $i $version "$prefixes"
+		then
+			echo "$i:$version is published already"
+			continue
+		fi
+
+		image_build $i || exit 1
+		image_publish $i $version "$prefixes" || exit 1
+	done
+
+	if [ ! -z "$DOCKERHUB_USERNAME" ]
+	then
+		dockerhub_readme $names
+	fi
+}
+
+ci_weekly()
+{
+	_rh_try_ret_help 'CI/CD: Rebuilds every image on the newest base images without cache and publishes it as <version>-<year>w<week> (1.1.0-26w49) and latest, then updates the Docker Hub descriptions. Meant for a weekly schedule. $1...: image names, all if none'
+	names=$(image_names "$@") || exit 1
+	docker_ready || exit 1
+	prefixes=$(registry_login) || exit 1
+
+	for i in $names
+	do
+		image_build $i "--pull --no-cache" || exit 1
+		image_publish $i $(image_version $i)-$(date +%gw%V) "$prefixes" || exit 1
+	done
+
+	if [ ! -z "$DOCKERHUB_USERNAME" ]
+	then
+		dockerhub_readme $names
+	fi
+}
+
+run_tests()
+{
+	_rh_try_ret_help 'Runs the offline tests in tests/offline (no docker, network or credentials needed). $1: optional part of a test name to select tests'
+	cd ${HELPER_ROOT}
+	failed=0
+	for t in tests/offline/*${1}*
+	do
+		if out=$($t 2>&1)
+		then
+			echo "ok   $(basename $t)"
+		else
+			echo "FAIL $(basename $t)"
+			echo "$out" | sed 's/^/\t/'
+			failed=$(expr $failed + 1)
+		fi
+	done
+
+	if [ $failed != 0 ]
+	then
+		echo "$failed test(s) failed"
+		exit 1
+	fi
+}
+
+############################## Application area ################################
+
+# Collection available commands
+RH_FUNCTIONS=()
+
+for func in `typeset -F | grep -Po '(?<=-f).*$' | sort`
+do
+	RH_FUNCTIONS+=($func);
+done
+
+# print help if nothing specified
+
+if [ $# '<' '1' ]
+then
+	help
+	exit 1
+fi
+
+# run command
+for f in ${RH_FUNCTIONS[@]}
+do
+	if [ "$1" "=" "$f" ]
+	then
+		$f "${@:2}"
+		exit $?
+	fi
+done
+
+echo "Helper function $1 not found, so now printing help..."
+help
+exit 1

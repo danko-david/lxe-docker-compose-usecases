@@ -1,0 +1,12 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+for v in ${ROOT}/*/version
+do
+	d=$(dirname $v)
+	[ -f $d/Dockerfile ] || continue
+	[ -f $d/description ] || fail "$(basename $d) has no description file"
+	[ $(wc -L < $d/description) -le 100 ] || fail "the description of $(basename $d) is longer than 100 characters"
+done

@@ -1,0 +1,10 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+help=$(${HELPER} help)
+for cmd in images ci_ensure ci_weekly dockerhub_readme run_tests
+do
+	grep -qP "^\t$cmd - .+" <<< "$help" || fail "$cmd is missing from help"
+done

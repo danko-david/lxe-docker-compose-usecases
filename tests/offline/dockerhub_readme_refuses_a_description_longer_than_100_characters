@@ -1,0 +1,11 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+printf "%0101d\n" 0 > ${SANDBOX}/img/description
+if out=$(DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=secret ${HELPER} dockerhub_readme 2>&1)
+then
+	fail "a description of 101 characters was accepted"
+fi
+grep -q "has 101 characters, Docker Hub takes at most 100" <<< "$out" || fail "the length is not named: $out"

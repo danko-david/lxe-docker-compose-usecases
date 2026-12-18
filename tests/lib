@@ -1,0 +1,55 @@
+# Shared by the tests, sourced: `. $(dirname $(readlink -f $0))/../lib`
+
+ROOT=$(dirname $(dirname $(readlink -f ${BASH_SOURCE[0]})))
+HELPER_NAME=usecases
+
+set -e
+cd ${ROOT}
+
+fail()
+{
+	echo "$@" >&2
+	exit 1
+}
+
+# Copy of the helper with one image (img, version 1.0.0) in a temporary
+# directory, removed on exit. Sets SANDBOX (the copy) and SANDBOX_TMP (its
+# parent, for the logs). Puts tests/fake in front of docker and curl: what they
+# were called with is in FAKE_DOCKER_LOG and FAKE_CURL_LOG, one call per line;
+# FAKE_DOCKER_FAIL and FAKE_CURL_FAIL are patterns of calls that fail.
+make_sandbox()
+{
+	SANDBOX_TMP=$(mktemp -d)
+	trap 'rm -rf ${SANDBOX_TMP}' EXIT
+	SANDBOX=${SANDBOX_TMP}/project
+	mkdir -p ${SANDBOX}/img
+	HELPER=${SANDBOX}/${HELPER_NAME}
+	cp ${ROOT}/${HELPER_NAME} ${HELPER}
+	echo 'FROM debian' > ${SANDBOX}/img/Dockerfile
+	echo '1.0.0' > ${SANDBOX}/img/version
+	echo 'An image for the tests' > ${SANDBOX}/img/description
+	echo '# img, see [the notes](NOTES.md) and [the site](https://example.com)' > ${SANDBOX}/img/README.md
+	echo '# the repository' > ${SANDBOX}/README.md
+
+	export FAKE_DOCKER_LOG=${SANDBOX_TMP}/docker.log
+	export FAKE_CURL_LOG=${SANDBOX_TMP}/curl.log
+	export PATH=${ROOT}/tests/fake:$PATH
+	touch ${FAKE_DOCKER_LOG} ${FAKE_CURL_LOG}
+	unset DOCKERHUB_USERNAME DOCKERHUB_PASSWORD GITLAB_DOCKER_REGISTRY NOT_LATEST FORCE_BUILD_IMAGE
+}
+
+docker_was_called()
+{
+	grep -qP -- "$1" ${FAKE_DOCKER_LOG}
+}
+
+curl_was_called()
+{
+	grep -qP -- "$1" ${FAKE_CURL_LOG}
+}
+
+# The JSON body sent to the URL ending in $1 (users/login, repositories/lxeu/img/)
+curl_body()
+{
+	cat ${FAKE_CURL_LOG}.$(echo "$1" | tr '/' '_').json
+}

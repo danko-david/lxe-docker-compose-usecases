@@ -1,0 +1,9 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+rm ${SANDBOX}/img/README.md
+DOCKERHUB_USERNAME=lxeu DOCKERHUB_PASSWORD=secret ${HELPER} dockerhub_readme
+
+[ "$(curl_body repositories/lxeu/img/ | jq -r .full_description)" = "# the repository" ] || fail "the README.md of the repository was not sent"

@@ -1,0 +1,10 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+make_sandbox
+
+if out=$(${HELPER} ci_ensure nothing 2>&1)
+then
+	fail "ci_ensure accepted an unknown image"
+fi
+grep -q "No image nothing here" <<< "$out" || fail "the unknown image is not named: $out"
