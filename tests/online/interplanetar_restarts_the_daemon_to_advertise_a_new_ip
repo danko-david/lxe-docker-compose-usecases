@@ -1,0 +1,12 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1 -e IPFS_ADVERTISE_IPS=192.0.2.1
+n=$PREFIX-n1
+api $n POST /api/settings/IPFS_ADVERTISE_IPS/add 192.0.2.2 | grep -q '"need_restart": true' || fail 'a new advertised IP does not ask for a restart'
+api $n POST /api/node/restart > /dev/null
+wait_for 'the restarted daemon' 60 "api $n GET /api/status | grep -q '\"restarts\": 1'"
+wait_for 'online again' 60 "api $n GET /api/status | grep -q '\"online\": true'"
+api $n GET /api/status | grep -q '"need_restart": false' || fail 'the restart flag stayed after the restart'
+docker exec $n ipfs config Addresses.AppendAnnounce | grep -q 192.0.2.2 || fail 'the new IP is not announced'

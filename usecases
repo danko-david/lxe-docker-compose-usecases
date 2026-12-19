@@ -386,12 +386,13 @@ EOF
 	done
 }
 
-run_tests()
+# $1: directory of tests, $2: optional part of a test name. Runs each test script, prints ok or
+# FAIL with its output, fails if one did.
+run_test_dir()
 {
-	_rh_try_ret_help 'Runs the offline tests in tests/offline (no docker, network or credentials needed). $1: optional part of a test name to select tests'
 	cd ${HELPER_ROOT}
 	failed=0
-	for t in tests/offline/*${1}*
+	for t in $1/*${2}*
 	do
 		if out=$($t 2>&1)
 		then
@@ -408,6 +409,19 @@ run_tests()
 		echo "$failed test(s) failed"
 		exit 1
 	fi
+}
+
+run_tests()
+{
+	_rh_try_ret_help 'Runs the offline tests in tests/offline (no docker, network or credentials needed). $1: optional part of a test name to select tests'
+	run_test_dir tests/offline "$1"
+}
+
+run_tests_online()
+{
+	_rh_try_ret_help 'Runs the tests in tests/online, which build images and run them: they need docker and the network, take minutes, and are not part of the pipeline. $1: optional part of a test name to select tests'
+	docker_ready || exit 1
+	run_test_dir tests/online "$1"
 }
 
 ############################## Application area ################################

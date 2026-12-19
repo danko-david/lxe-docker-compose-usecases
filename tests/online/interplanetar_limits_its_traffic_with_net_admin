@@ -1,0 +1,10 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1 --cap-add NET_ADMIN -e IPFS_TC_EGRESS_LIMIT=20MB -e IPFS_TC_INGRESS_LIMIT=10MB
+docker exec $PREFIX-n1 tc qdisc show dev eth0 | grep -q 'tbf' || fail 'no egress limit on eth0'
+docker exec $PREFIX-n1 tc filter show dev eth0 parent ffff: | grep -q 'police' || fail 'no ingress limit on eth0'
+api $PREFIX-n1 PUT /api/settings/IPFS_TC_EGRESS_LIMIT '' > /dev/null
+docker exec $PREFIX-n1 tc qdisc show dev eth0 | grep -q 'tbf' && fail 'the egress limit stayed after it was cleared'
+exit 0

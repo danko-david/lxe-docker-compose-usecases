@@ -1,0 +1,9 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+# n1 offers its own web interface as /x/web, n2 forwards its port 3000 to it
+start_node n1 -e 'IPFS_P2P_LISTEN=web|127.0.0.1:5080'
+n1=$(peer_id $PREFIX-n1)
+start_node n2 -e IPFS_FORCED_PEERS=/dns4/$PREFIX-n1/tcp/4001/p2p/$n1 -e "IPFS_P2P_FORWARD=web|/ip4/127.0.0.1/tcp/3000|/p2p/$n1"
+wait_for 'the status of n1 through the forward' 30 "docker exec $PREFIX-n2 curl -sS localhost:3000/api/status | grep -q $n1"

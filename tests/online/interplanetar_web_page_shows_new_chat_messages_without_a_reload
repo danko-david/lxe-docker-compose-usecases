@@ -1,0 +1,19 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1
+start_node n2 -e IPFS_FORCED_PEERS=/dns4/$PREFIX-n1/tcp/4001/p2p/$(peer_id $PREFIX-n1)
+n1=$(peer_id $PREFIX-n1)
+n2=$(peer_id $PREFIX-n2)
+wait_for 'the nodes connected' 30 "api $PREFIX-n2 GET /api/peers | grep -q '\"connected\": true'"
+api $PREFIX-n2 POST /api/chat/$n1 'the first one' > /dev/null || fail 'n1 did not take the first message'
+
+start_chrome "$(web_url $PREFIX-n1)/#/chat?peer=$n2"
+[ "$(chrome_eval "document.querySelectorAll('.chat .msg').length")" = 1 ] || fail 'the chat page does not show the first message'
+[ "$(chrome_eval "document.querySelector('select').value")" = 5 ] || fail 'the chat page does not refresh every 5 seconds by default'
+chrome_eval "document.querySelector('textarea').value = 'half written'" > /dev/null
+
+api $PREFIX-n2 POST /api/chat/$n1 'the second one' > /dev/null || fail 'n1 did not take the second message'
+wait_for 'the second message on the open page' 12 "[ \"\$(chrome_eval \"document.querySelectorAll('.chat .msg').length\")\" = 2 ]"
+[ "$(chrome_eval "document.querySelector('textarea').value")" = 'half written' ] || fail 'the refresh lost what was being written'

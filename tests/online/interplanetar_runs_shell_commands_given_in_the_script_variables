@@ -1,0 +1,16 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+# what a compose file gives with "IPFS_SCRIPT_ONLINE: |" and lines under it
+online='echo online starts
+for peer in one two
+do
+	echo "greeting $peer"
+done'
+start_node n1 -e 'IPFS_SCRIPT_BEFORE=ipfs config profile apply lowpower' -e "IPFS_SCRIPT_ONLINE=$online" \
+	-e 'IPFS_SCRIPT_CRON=* * * * * echo "cron says $((6 * 7))"'
+n=$PREFIX-n1
+[ "$(docker exec $n ipfs config Routing.Type)" = autoclient ] || fail 'IPFS_SCRIPT_BEFORE did not apply the lowpower profile'
+wait_for 'the lines of the online script in its log' 20 "docker exec $n grep -q 'greeting two' /ipfs/lxe-interplanetar/scripts/log"
+wait_for 'the cron command in its log' 70 "docker exec $n grep -q 'cron says 42' /ipfs/lxe-interplanetar/cron/log"

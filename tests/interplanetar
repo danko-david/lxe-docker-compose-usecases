@@ -1,0 +1,75 @@
+# Shared by the online tests of interplanetar, sourced after ../lib: builds the image and
+# runs nodes in a docker network of their own, removed with everything else on exit.
+
+IMAGE=interplanetar:test
+PREFIX=ipt-test-$$
+NODES=()
+TMP=$(mktemp -d)
+trap 'docker rm -f ${NODES[@]} > /dev/null 2>&1; docker network rm $PREFIX > /dev/null 2>&1; rm -rf $TMP' EXIT
+
+docker build -q -t $IMAGE ${ROOT}/interplanetar > /dev/null || fail "The build of interplanetar failed: run docker build ${ROOT}/interplanetar to see why"
+docker network create $PREFIX > /dev/null
+
+# $1: name, then options of docker run (-e, -v, --cap-add). Waits until the node is online.
+start_node()
+{
+	local name=$PREFIX-$1
+	shift
+	NODES+=($name)
+	docker run -d --name $name --network $PREFIX "$@" $IMAGE > /dev/null
+	wait_for "$name online" 90 "api $name GET /api/status | grep -q '\"online\": true'"
+}
+
+# $1: node, then method, path, body of interplanetar api
+api()
+{
+	docker exec $1 interplanetar api "${@:2}"
+}
+
+peer_id()
+{
+	docker exec $1 ipfs id -f '<id>'
+}
+
+# $1: what, $2: seconds, $3: a command that succeeds once it is there
+wait_for()
+{
+	for i in $(seq $2)
+	do
+		if eval "$3" > /dev/null 2>&1
+		then
+			return 0
+		fi
+		sleep 1
+	done
+	docker logs ${NODES[-1]} 2>&1 | tail -30
+	fail "Waited $2 seconds in vain for: $1"
+}
+
+# $1: node. The address of its web interface, as the host reaches it.
+web_url()
+{
+	echo "http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $1):5080"
+}
+
+# $1: URL. Opens it in a headless Chrome (CHROME, else google-chrome, chromium) that chrome_eval
+# reaches on CHROME_PORT; the page is given 5 seconds to render.
+start_chrome()
+{
+	local chrome=${CHROME:-$(command -v google-chrome chromium chromium-browser | head -1)}
+	[ -n "$chrome" ] || fail 'No Chrome to open the web interface: install google-chrome or chromium, or name it in CHROME'
+	node --version | grep -qE '^v(2[0-9]|[3-9][0-9])\.' || fail "chrome_eval needs Node.js 20 or newer, found: $(node --version 2>&1)"
+	CHROME_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+	"$chrome" --headless=new --disable-gpu --no-sandbox --no-first-run --user-data-dir=$TMP/chrome \
+		--remote-debugging-port=$CHROME_PORT "$1" > $TMP/chrome.log 2>&1 &
+	CHROME_PID=$!
+	trap 'kill $CHROME_PID 2> /dev/null; wait $CHROME_PID 2> /dev/null; docker rm -f ${NODES[@]} > /dev/null 2>&1; docker network rm $PREFIX > /dev/null 2>&1; rm -rf $TMP' EXIT
+	wait_for 'Chrome to answer' 20 "chrome_eval 'document.readyState'"
+	sleep 5
+}
+
+# $1: a JavaScript expression, evaluated in the page start_chrome opened
+chrome_eval()
+{
+	${ROOT}/tests/chrome_eval $CHROME_PORT "$1"
+}

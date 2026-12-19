@@ -7,6 +7,7 @@ A collection of Docker Compose stacks of flexible building blocks, utilities and
 | Directory | What it is |
 | --- | --- |
 | [`coredns-docker-containername`](coredns-docker-containername/README.md) | CoreDNS answering the names of Docker containers with their IPs, plus zone files, records of your own and forwarding to other DNS servers. Published as [`lxeu/coredns-docker-containername`](https://hub.docker.com/r/lxeu/coredns-docker-containername). |
+| [`interplanetar`](interplanetar/README.md) | An IPFS node (Kubo) set up by environment variables and changed through a web interface and its HTTP API: following IPNS names, sharing directories without copying, wanted CIDs, publishing MFS on IPNS, forced peering, p2p tunnels, chat between nodes. Published as [`lxeu/interplanetar`](https://hub.docker.com/r/lxeu/interplanetar). |
 | `debian-systemd` | A Debian container that boots systemd and runs the `*.init.sh` scripts of `containerinit/` at its start, installing what `containerinit/env` asks for (`LXE_INSTALL`: base tools, Docker, SSH, Python, Go, Ansible, Terraform, kubectl, Helm, a desktop over xrdp; `LXE_INSTALL_APT`: further packages). Not published. |
 
 Each runs from its directory with `docker compose up -d`; what it keeps goes to its `data/`, which
@@ -26,6 +27,7 @@ its `description` file is the one-line description on Docker Hub (at most 100 ch
 ./usecases dockerhub_readme       send the descriptions and READMEs to Docker Hub
 ./usecases ci_pipeline            write .gitlab-ci.yml from the image directories
 ./usecases run_tests              offline tests
+./usecases run_tests_online       tests that build and run the images (docker and network, minutes)
 ```
 
 A new image is a new directory: add `Dockerfile`, `version`, `description` and a `README.md`, then
@@ -57,7 +59,12 @@ runs at a time.
 ## Tests and open work
 
 `./usecases run_tests` runs the offline tests in `tests/offline`: each is a script named after the
-behaviour it checks, with fake `docker` and `curl` (`tests/fake`), no network or credentials.
+behaviour it checks, with fake `docker` and `curl` (`tests/fake`), no network or credentials; it
+includes the unit tests of the interplanetar controller (`interplanetar/tests`).
+`./usecases run_tests_online` runs those of `tests/online`, which build an image and run
+containers of it: they need docker and the network, and are not part of the pipeline. Those of a
+web interface also need Chrome or Chromium (`CHROME` names another) and Node.js 20 or newer
+(`tests/chrome_eval`).
 Open work is a [Backlog.md](https://github.com/MrLesk/Backlog.md) board in `backlog/`
 (`backlog task list --plain`). Changes are in [CHANGELOG.md](CHANGELOG.md).
 

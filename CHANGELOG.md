@@ -12,6 +12,8 @@ history and are not tagged. An image has a changelog of its own next to its `Doc
 	- coredns-docker-containername 1.1.1: the zone of `DNS_CORE_ZONE_NAME` is read again, so container names and the records of `DNS_CORE_EXTRA_DATA` are served; its README has examples for every way to run it.
 	- The offline tests start from the defaults whatever CI variables the pipeline job has (Docker Hub namespace and login, the GitLab registry, NOT_LATEST, FORCE_BUILD_IMAGE), and a test runs them with all of these set.
 	- Offline tests of the helper (fake docker and curl, no network), a changelog, agent notes (`AGENTS.md`) and open work as Backlog.md tickets in `backlog/`.
+	- interplanetar 0.1.0, a new image: an IPFS node (Kubo) set up by environment variables, with a web interface and an HTTP API that change its settings while it runs; follows IPNS names, shares directories without copying, waits for wanted CIDs, publishes MFS on IPNS, keeps peers connected, tunnels TCP over libp2p, chats with other such nodes.
+	- `./usecases run_tests_online` runs the tests that build an image and run it (`tests/online`, docker and the network needed; those of the web interface Chrome and Node.js too).
 
 0.3.0:
 	- coredns-docker-containername 1.1.0: the Docker socket and the zone name are optional, `DNS_CORE_EXTRA_DATA` adds records and forwards of your own, the `delegated` mode is called `forwarded`.

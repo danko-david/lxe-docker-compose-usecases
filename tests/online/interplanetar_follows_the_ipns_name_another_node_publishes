@@ -1,0 +1,18 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+# through the public DHT: the first resolves fail until the record has spread
+start_node n1 -e IPFS_IPNS_PUBLISH=/pub:followed:20
+echo "one $$" | docker exec -i $PREFIX-n1 ipfs files write --create --parents /pub/f.txt
+wait_for 'the first publish' 120 "api $PREFIX-n1 GET /api/ipns_publish | grep -q '\"error\": null'"
+name=$(docker exec $PREFIX-n1 ipfs key list -l | awk '$2 == "followed" {print $1}')
+start_node n2 -e IPFS_FORCED_PEERS=/dns4/$PREFIX-n1/tcp/4001/p2p/$(peer_id $PREFIX-n1) -e IPFS_IPNS_FOLLOW=$name:/follow/n1:10:2
+wait_for 'the first version in /follow/n1' 300 "docker exec $PREFIX-n2 ipfs files read /follow/n1/latest/f.txt | grep -q 'one $$'"
+
+for v in two three
+do
+	echo "$v $$" | docker exec -i $PREFIX-n1 ipfs files write --truncate /pub/f.txt
+	wait_for "the version $v in /follow/n1" 300 "docker exec $PREFIX-n2 ipfs files read /follow/n1/latest/f.txt | grep -q '$v $$'"
+done
+[ $(docker exec $PREFIX-n2 ipfs files ls /follow/n1 | grep -c '_') = 2 ] || fail "not the newest 2 versions in /follow/n1: $(docker exec $PREFIX-n2 ipfs files ls /follow/n1)"

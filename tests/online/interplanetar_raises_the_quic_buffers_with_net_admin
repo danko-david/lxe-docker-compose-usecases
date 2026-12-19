@@ -1,0 +1,8 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+# QUIC asks for 7 MiB UDP buffers; past the host's net.core.rmem_max only with NET_ADMIN
+start_node n1 --cap-add NET_ADMIN
+sleep 5
+! docker logs $PREFIX-n1 2>&1 | grep 'failed to sufficiently increase' || fail 'Kubo could not raise its UDP buffers, though it has NET_ADMIN'

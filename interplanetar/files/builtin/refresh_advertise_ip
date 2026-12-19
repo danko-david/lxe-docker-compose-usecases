@@ -1,0 +1,43 @@
+#!/bin/bash
+
+# Keeps the public IPv4 address of this node among its advertised addresses: asks an IP echo
+# service (IP_ECHO_URL, https://ifconfig.me by default) and, when the address differs from the
+# one seen last time ($IPFS_PATH/lxe-interplanetar/script_tmp/public_ip), replaces the old one in
+# IPFS_ADVERTISE_IPS with it and restarts the node. Meant for IPFS_SCRIPT_CRON:
+#   IPFS_SCRIPT_CRON=/builtin/refresh_advertise_ip:* * * * *
+
+url=${IP_ECHO_URL:-https://ifconfig.me}
+dir=${IPFS_PATH}/lxe-interplanetar/script_tmp
+mkdir -p $dir
+
+if ! ip=$(curl -sS --fail --max-time 20 -4 "$url")
+then
+	echo "No answer from $url, the IP echo service: is the network up? Another service can be set with IP_ECHO_URL" >&2
+	exit 1
+fi
+
+if ! [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+then
+	echo "$url answered \"$ip\", not an IPv4 address: set IP_ECHO_URL to a service that answers with the address alone" >&2
+	exit 1
+fi
+
+old=
+if [ -f $dir/public_ip ]
+then
+	old=$(cat $dir/public_ip)
+fi
+
+if [ "$ip" = "$old" ]
+then
+	exit 0
+fi
+
+echo "The public address is $ip now (was ${old:-not known})"
+if [ ! -z "$old" ]
+then
+	interplanetar api POST /api/settings/IPFS_ADVERTISE_IPS/remove "$old" > /dev/null || exit 1
+fi
+interplanetar api POST /api/settings/IPFS_ADVERTISE_IPS/add "$ip" > /dev/null || exit 1
+interplanetar api POST /api/node/restart > /dev/null || exit 1
+echo $ip > $dir/public_ip

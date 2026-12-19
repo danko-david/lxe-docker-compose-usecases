@@ -4,7 +4,7 @@
 make_sandbox
 
 help=$(${HELPER} help)
-for cmd in images ci_ensure ci_weekly ci_pipeline dockerhub_readme run_tests
+for cmd in images ci_ensure ci_weekly ci_pipeline dockerhub_readme run_tests run_tests_online
 do
 	grep -qP "^\t$cmd - .+" <<< "$help" || fail "$cmd is missing from help"
 done

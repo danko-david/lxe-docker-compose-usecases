@@ -1,0 +1,39 @@
+services:
+  ipfs:
+    build:
+      context: .
+    restart: unless-stopped
+    # time for the cleanup script and a clean stop of the daemon
+    stop_grace_period: 1m
+    # required for tc, network bandwidth limiting (IPFS_TC_INGRESS_LIMIT, IPFS_TC_EGRESS_LIMIT),
+    # and lets QUIC raise its UDP buffers (no "failed to sufficiently increase receive buffer size")
+    cap_add:
+      - NET_ADMIN
+    environment:
+      # user:bcrypt-hash pairs of the web interface: docker compose run --rm --entrypoint interplanetar ipfs hash admin
+      # (write every $ of the hash as $$ here)
+      - IPFS_WEB_AUTHS
+      - IPFS_IPNS_FOLLOW
+      - IPFS_SHARE=/mnt/share:/shared
+      - IPFS_ADVERTISE_IPS
+      - IPFS_WANTED_CIDS
+      - IPFS_FORCED_PEERS
+      - IPFS_IPNS_PUBLISH
+      - IPFS_GC_INTERVAL=12h
+      - IPFS_TC_INGRESS_LIMIT
+      - IPFS_TC_EGRESS_LIMIT
+      - IPFS_P2P_LISTEN
+      - IPFS_P2P_FORWARD
+      # IPFS_SCRIPT_BEFORE, _ONLINE, _CLEANUP, _EXIT: the path of an executable file, or shell commands
+      # (a YAML block | for several lines);
+      # IPFS_SCRIPT_CRON: crontab lines, "0 3 * * * ipfs repo verify"
+      - IPFS_SCRIPT_CRON
+      - IPFS_DAEMON_FLAGS
+    ports:
+      - 4001:4001/tcp
+      - 4001:4001/udp
+      # the web interface and the API: only on this machine, put a TLS proxy in front for more
+      - 127.0.0.1:5080:5080
+    volumes:
+      - ./data/ipfs:/ipfs
+      - ./data/share:/mnt/share:ro

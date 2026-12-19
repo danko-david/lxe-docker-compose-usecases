@@ -53,3 +53,30 @@ weekly:coredns-docker-containername:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
     - ./usecases ci_weekly coredns-docker-containername
+
+publish:interplanetar:
+  stage: publish
+  needs:
+    - test
+  resource_group: image-interplanetar
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - 'usecases'
+        - 'interplanetar/**/*'
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+  script:
+    - ./usecases ci_ensure interplanetar
+
+weekly:interplanetar:
+  stage: publish
+  needs: []
+  resource_group: image-interplanetar
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - ./usecases ci_weekly interplanetar

@@ -1,0 +1,33 @@
+#!/usr/bin/env -S node --no-warnings --experimental-websocket
+// Evaluates a JavaScript expression in the first page of a Chrome started with
+// --remote-debugging-port and prints its value (awaited, as JSON when it is not a string).
+// $1: the debugging port, $2: the expression. Used by the online tests of web interfaces.
+'use strict';
+
+const [port, expression] = process.argv.slice(2);
+if (!port || !expression) {
+	console.error('usage: chrome_eval PORT EXPRESSION');
+	process.exit(2);
+}
+
+async function main() {
+	const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+	const page = targets.find(t => t.type === 'page');
+	if (!page) throw new Error(`Chrome on port ${port} has no page open`);
+	const ws = new WebSocket(page.webSocketDebuggerUrl);
+	await new Promise((ok, ko) => { ws.onopen = ok; ws.onerror = () => ko(new Error(`no websocket to ${page.webSocketDebuggerUrl}`)); });
+	ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+	const answer = await new Promise(ok => { ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id === 1) ok(d); }; });
+	ws.close();
+	const r = answer.result || {};
+	if (answer.error || r.exceptionDetails) {
+		throw new Error(`${expression}: ${JSON.stringify(answer.error || r.exceptionDetails.exception || r.exceptionDetails)}`);
+	}
+	const v = r.result.value;
+	console.log(typeof v === 'string' ? v : JSON.stringify(v));
+}
+
+main().catch(e => {
+	console.error(`chrome_eval: ${e.message} (is Chrome running with --remote-debugging-port=${port}?)`);
+	process.exit(1);
+});

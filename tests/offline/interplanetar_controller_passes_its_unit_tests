@@ -1,0 +1,7 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+
+# the logic of the interplanetar controller (settings, cron, retention, shares, chat, auth,
+# traffic limits): interplanetar/tests/test_*.py, Python's unittest, no Kubo needed
+cd ${ROOT}/interplanetar/tests
+out=$(python3 -m unittest discover -s . -p 'test_*.py' 2>&1) || fail "$(grep -v '^\[' <<< "$out")"

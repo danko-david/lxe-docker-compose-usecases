@@ -1,0 +1,29 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+mkdir -p $TMP/share/d
+echo a > $TMP/share/a.txt
+echo b > $TMP/share/d/b.txt
+start_node n1 -v $TMP/share:/mnt/share -e IPFS_SHARE=/mnt/share:/shared/s
+n=$PREFIX-n1
+
+wait_for 'the files in MFS' 30 "docker exec $n ipfs files read /shared/s/d/b.txt | grep -q b"
+docker exec $n ipfs filestore ls | grep -q 'mnt/share/a.txt' || fail 'a.txt is not in the filestore: it was copied'
+
+echo new > $TMP/share/new.txt
+rm $TMP/share/a.txt
+mv $TMP/share/d $TMP/share/moved
+wait_for 'new.txt in MFS' 20 "docker exec $n ipfs files read /shared/s/new.txt | grep -q new"
+wait_for 'a.txt gone from MFS' 20 "! docker exec $n ipfs files ls /shared/s | grep -q a.txt"
+wait_for 'the moved directory in MFS' 20 "docker exec $n ipfs files read /shared/s/moved/b.txt | grep -q b"
+docker exec $n ipfs files ls /shared/s | grep -qx d && fail 'the old place of the moved directory is still in MFS'
+
+# two files of the same content: the filestore knows the bytes from one of them only
+echo same > $TMP/share/twin1
+echo same > $TMP/share/twin2
+wait_for 'both twins in MFS' 20 "docker exec $n ipfs files ls /shared/s | grep -q twin2"
+rm $TMP/share/twin1
+wait_for 'twin1 gone from MFS' 20 "! docker exec $n ipfs files ls /shared/s | grep -q twin1"
+wait_for 'twin2 still readable' 20 "docker exec $n ipfs files read /shared/s/twin2 | grep -q same"
+exit 0

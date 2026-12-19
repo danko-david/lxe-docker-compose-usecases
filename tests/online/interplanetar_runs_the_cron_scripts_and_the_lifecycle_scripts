@@ -1,0 +1,15 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+mkdir -p $TMP/scripts
+for s in before online minute
+do
+	printf '#!/bin/sh\necho %s ran\n' $s > $TMP/scripts/$s
+	chmod +x $TMP/scripts/$s
+done
+start_node n1 -v $TMP/scripts:/scripts:ro -e IPFS_SCRIPT_BEFORE=/scripts/before -e IPFS_SCRIPT_ONLINE=/scripts/online -e 'IPFS_SCRIPT_CRON=/scripts/minute:* * * * *'
+n=$PREFIX-n1
+wait_for 'the before and online scripts in their log' 20 "docker exec $n grep -q 'online ran' /ipfs/lxe-interplanetar/scripts/log"
+docker exec $n grep -q 'before ran' /ipfs/lxe-interplanetar/scripts/log || fail 'the before script did not run'
+wait_for 'the cron script in its log' 70 "docker exec $n grep -q 'minute ran' /ipfs/lxe-interplanetar/cron/log"

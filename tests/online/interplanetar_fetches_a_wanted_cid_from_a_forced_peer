@@ -1,0 +1,10 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1
+cid=$(echo "rare $$ $(date +%s%N)" | docker exec -i $PREFIX-n1 ipfs add -Q --cid-version=1)
+start_node n2 -e IPFS_FORCED_PEERS=/dns4/$PREFIX-n1/tcp/4001/p2p/$(peer_id $PREFIX-n1) -e IPFS_WANTED_CIDS=$cid:/wanted/rare.txt
+wait_for 'the wanted CID satisfied' 90 "api $PREFIX-n2 GET /api/wanted | grep -q '\"pending\": 0'"
+docker exec $PREFIX-n2 ipfs files read /wanted/rare.txt | grep -q "rare $$" || fail '/wanted/rare.txt does not hold the wanted content'
+api $PREFIX-n2 GET /api/peers | grep -q '"connected": true' || fail 'the forced peer is not connected'

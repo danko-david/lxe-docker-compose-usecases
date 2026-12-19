@@ -1,0 +1,16 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1
+start_node n2 -e IPFS_FORCED_PEERS=/dns4/$PREFIX-n1/tcp/4001/p2p/$(peer_id $PREFIX-n1)
+n1=$(peer_id $PREFIX-n1)
+n2=$(peer_id $PREFIX-n2)
+wait_for 'the nodes connected' 30 "api $PREFIX-n2 GET /api/peers | grep -q '\"connected\": true'"
+for i in 1 2 3
+do
+	api $PREFIX-n2 POST /api/chat/$n1 "to n1 $i" > /dev/null || fail "message $i to n1 was not taken"
+	api $PREFIX-n1 POST /api/chat/$n2 "to n2 $i" > /dev/null || fail "message $i to n2 was not taken"
+done
+[ $(api $PREFIX-n1 GET /api/chat/$n2 | grep -c '"dir": "in"') = 3 ] || fail 'n1 did not keep the three messages of n2'
+[ $(api $PREFIX-n2 GET /api/chat/$n1 | grep -c '"dir": "in"') = 3 ] || fail 'n2 did not keep the three messages of n1'

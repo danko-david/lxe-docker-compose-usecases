@@ -1,0 +1,10 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1
+start_chrome "$(web_url $PREFIX-n1)/#/follow"
+calls=$(chrome_eval "[...document.querySelectorAll('details pre')].map(p => p.textContent).join('\n')")
+echo "$calls" | grep -q "^curl '.*/api/settings/IPFS_IPNS_FOLLOW'" || fail "The API sections do not show the curl calls: $calls"
+text=$(chrome_eval 'document.body.textContent')
+! grep -q '\[object' <<< "$text" || fail 'The page shows objects instead of their text'

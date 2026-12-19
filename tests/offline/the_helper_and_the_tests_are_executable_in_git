@@ -5,7 +5,7 @@
 # working copy shows (core.fileMode false hides a lost bit)
 cd $ROOT
 git rev-parse --git-dir > /dev/null 2>&1 || { echo "skipped: not a git checkout"; exit 0; }
-bad=$(git ls-files -s usecases tests/fake tests/offline | awk '$1 != "100755" {print $4}')
+bad=$(git ls-files -s usecases tests/fake tests/offline tests/online | awk '$1 != "100755" {print $4}')
 if [ ! -z "$bad" ]
 then
 	echo "Not executable in git (run: git update-index --chmod=+x <file>):"

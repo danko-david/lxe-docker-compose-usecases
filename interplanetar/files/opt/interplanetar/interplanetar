@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""interplanetar: the controller of the interplanetar container.
+
+  interplanetar run                        the entrypoint: the IPFS node, its features, the web interface
+  interplanetar api <method> <path> [body] a request to the API of the running controller, for scripts
+  interplanetar hash [user]                a user:bcrypt-hash entry for IPFS_WEB_AUTHS
+"""
+
+import getpass
+import http.client
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+
+def usage():
+	print(__doc__.strip(), file=sys.stderr)
+	return 1
+
+
+def api(method, path, body=''):
+	from interplanetar_lib import web
+	if not os.path.exists(web.token_path()):
+		print('No API token in %s: is "interplanetar run" running with this IPFS_PATH?' % web.token_path(), file=sys.stderr)
+		return 1
+	conn = http.client.HTTPConnection('127.0.0.1', int(os.environ.get('INTERPLANETAR_PORT', web.PORT)), timeout=600)
+	try:
+		conn.request(method.upper(), path, body=body.encode(), headers={'X-Interplanetar-Token': web.ensure_token(), 'Content-Type': 'text/plain'})
+		resp = conn.getresponse()
+		data = resp.read().decode('utf-8', 'replace')
+	except OSError as e:
+		print('No answer from the interplanetar API at 127.0.0.1:%d: %s. Is the container\'s controller running?' % (web.PORT, e), file=sys.stderr)
+		return 1
+	print(data)
+	if resp.status >= 400:
+		print('%s %s answered %d' % (method.upper(), path, resp.status), file=sys.stderr)
+		return 1
+	return 0
+
+
+def hash_user(user=None):
+	import bcrypt
+	user = user or input('User: ')
+	password = getpass.getpass('Password of %s: ' % user)
+	if password != getpass.getpass('Again: '):
+		print('The two passwords differ', file=sys.stderr)
+		return 1
+	hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=10)).decode().replace('$2b$', '$2y$', 1)
+	print('%s:%s' % (user, hashed))
+	print('In a compose file write every $ as $$: %s:%s' % (user, hashed.replace('$', '$$')), file=sys.stderr)
+	return 0
+
+
+def main(argv):
+	if len(argv) < 2:
+		return usage()
+	if argv[1] == 'run':
+		from interplanetar_lib import app
+		return app.main()
+	if argv[1] == 'api' and len(argv) in (4, 5):
+		return api(*argv[2:])
+	if argv[1] == 'hash' and len(argv) <= 3:
+		return hash_user(*argv[2:])
+	return usage()
+
+
+if __name__ == '__main__':
+	sys.exit(main(sys.argv))
