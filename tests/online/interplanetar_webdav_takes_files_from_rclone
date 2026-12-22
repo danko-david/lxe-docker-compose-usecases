@@ -1,0 +1,21 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+command -v rclone > /dev/null || fail 'This test talks WebDAV with rclone: apt install rclone'
+start_node n1 -e IPFS_DAV=true,rw
+node=$PREFIX-n1
+wait_for 'WebDAV on port 5082' 10 "api $node GET /api/dav | grep -q '\"listening\": true'"
+url=http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $node):5082/
+mkdir -p $TMP/up/sub $TMP/down
+echo 'first' > $TMP/up/a.txt
+head -c 3000000 /dev/urandom > $TMP/up/sub/big.bin
+rclone() { command rclone --config /dev/null --webdav-url $url "$@"; }
+rclone copy $TMP/up :webdav:mfs/up || fail 'rclone could not copy a directory into /mfs/up'
+[ "$(docker exec $node ipfs files read /up/a.txt)" = first ] || fail 'a.txt is not in MFS after rclone copy'
+rclone copy :webdav:mfs/up $TMP/down || fail 'rclone could not copy /mfs/up back'
+diff -r $TMP/up $TMP/down || fail 'what rclone copied back differs from what it sent'
+rclone lsf :webdav:ipfs/$(docker exec $node ipfs files stat --hash /up) | grep -qx 'sub/' || fail 'rclone did not list the directory by its CID under /ipfs'
+rclone moveto :webdav:mfs/up/a.txt :webdav:mfs/up/b.txt || fail 'rclone could not rename a file in /mfs'
+rclone purge :webdav:mfs/up/sub || fail "rclone could not remove a directory in /mfs"
+[ "$(docker exec $node ipfs files ls /up)" = b.txt ] || fail "after rename and delete /up holds: $(docker exec $node ipfs files ls /up)"

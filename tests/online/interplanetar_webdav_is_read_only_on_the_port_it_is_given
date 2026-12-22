@@ -1,0 +1,20 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1 -e IPFS_DAV=true,port=6000
+node=$PREFIX-n1
+wait_for 'WebDAV on port 6000' 10 "api $node GET /api/dav | grep -q '\"port\": 6000'"
+code()
+{
+	docker exec $node curl -s -o /dev/null -w '%{http_code}' -X "$1" "${@:3}" "localhost:6000$2"
+}
+docker exec $node ipfs files write --create --parents /docs/a.txt <<< 'read me'
+[ $(code GET /mfs/docs/a.txt) = 200 ] || fail 'GET of an MFS file on port 6000 failed'
+[ $(code PUT /mfs/docs/b.txt --data-binary x) = 403 ] || fail 'PUT into MFS was not refused without rw'
+[ $(code DELETE /mfs/docs/a.txt) = 403 ] || fail 'DELETE in MFS was not refused without rw'
+docker exec $node curl -s -o /dev/null localhost:5082 && fail 'WebDAV answered on 5082 too, besides port 6000'
+api $node PUT /api/settings/IPFS_DAV true,nomfs > /dev/null
+wait_for 'WebDAV again on 5082' 10 "docker exec $node curl -sf -o /dev/null -X PROPFIND -H 'Depth: 0' localhost:5082/"
+[ $(code GET /mfs/docs/a.txt) = 000 ] || fail 'WebDAV still answered on port 6000 after the setting changed'
+[ "$(docker exec $node curl -s -o /dev/null -w '%{http_code}' localhost:5082/mfs/docs/a.txt)" = 404 ] || fail '/mfs was served with nomfs'

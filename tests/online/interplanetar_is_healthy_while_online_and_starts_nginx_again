@@ -1,0 +1,14 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1 --health-interval 2s --health-start-period 5s
+node=$PREFIX-n1
+wait_for 'the health check to pass' 30 "[ \$(docker inspect -f '{{.State.Health.Status}}' $node) = healthy ]"
+docker exec -u 1000 $node sh -c 'kill $(cat /run/interplanetar/nginx.pid)'
+wait_for 'nginx started again' 20 "docker exec $node curl -sf -o /dev/null localhost:5080/healthz"
+docker exec $node grep -q 'nginx exited with' /ipfs/lxe-interplanetar/nginx/error.log || fail 'the exit of nginx is not in its error log'
+# while the daemon restarts, the node is not healthy
+api $node POST /api/node/restart > /dev/null
+docker exec $node bash -c 'for i in $(seq 200); do [ $(curl -s -o /dev/null -w %{http_code} localhost:5080/healthz) = 503 ] && exit 0; sleep 0.05; done; exit 1' \
+	|| fail 'the health check did not answer 503 while the daemon restarted'

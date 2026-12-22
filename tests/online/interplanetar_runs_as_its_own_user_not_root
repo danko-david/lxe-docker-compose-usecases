@@ -1,0 +1,19 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1 --cap-add NET_ADMIN
+node=$PREFIX-n1
+uid_of()
+{
+	docker exec $node awk '/^Uid:/ {print $2}' /proc/$1/status
+}
+[ "$(uid_of 1)" = 1000 ] || fail "PID 1 (tini) runs as $(uid_of 1), not as 1000"
+kubo=$(api $node GET /api/status | sed -n 's/.*"pid": \([0-9]*\).*/\1/p')
+[ -n "$kubo" ] && [ "$(uid_of $kubo)" = 1000 ] || fail "the Kubo daemon ($kubo) does not run as 1000"
+nginx=$(docker exec $node cat /run/interplanetar/nginx.pid)
+[ "$(uid_of $nginx)" = 1000 ] || fail "nginx ($nginx) runs as $(uid_of $nginx), not as 1000"
+docker exec $node awk '/^CapEff:/ {print $2}' /proc/$kubo/status | grep -qx 0000000000001000 || fail "Kubo has other capabilities than NET_ADMIN: $(docker exec $node grep CapEff /proc/$kubo/status)"
+[ "$(docker exec $node stat -c %u /ipfs/config)" = 1000 ] || fail 'the repository is not owned by 1000'
+docker exec $node touch /usr/local/bin/x 2> /dev/null && fail 'the root file system of the container is writable'
+true

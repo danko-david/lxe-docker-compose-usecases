@@ -1,16 +1,9 @@
-import base64
 import json
 import os
 import unittest
 
 from common import TempRepo
 from interplanetar_lib import chat, settings as S, shares, tc, web
-
-try:
-	import bcrypt  # noqa: F401
-	HAVE_BCRYPT = True
-except ImportError:
-	HAVE_BCRYPT = False
 
 
 class SharePlan(unittest.TestCase):
@@ -101,27 +94,14 @@ class Chat(TempRepo):
 
 
 class Auth(unittest.TestCase):
-	def header(self, user, password):
-		return {'Authorization': 'Basic ' + base64.b64encode(('%s:%s' % (user, password)).encode()).decode()}
-
-	def test_without_users_no_password_is_asked(self):
-		self.assertTrue(web.Auth({}, 'token').check({}))
-
-	@unittest.skipUnless(HAVE_BCRYPT, 'python3-bcrypt is not installed (apt install python3-bcrypt)')
-	def test_a_user_logs_in_with_the_password_of_the_hash(self):
-		import bcrypt
-		hashed = bcrypt.hashpw(b'secret', bcrypt.gensalt(4)).decode().replace('$2b$', '$2y$')
-		auth = web.Auth({'admin': hashed}, 'token')
-		self.assertTrue(auth.check(self.header('admin', 'secret')))
-		self.assertTrue(auth.check(self.header('admin', 'secret')))
-		self.assertFalse(auth.check(self.header('admin', 'wrong')))
-		self.assertFalse(auth.check(self.header('nobody', 'secret')))
-		self.assertFalse(auth.check({}))
-
-	def test_scripts_in_the_container_use_the_token(self):
-		auth = web.Auth({'admin': '$2y$05$' + 'a' * 53}, 'token')
+	def test_only_a_request_with_the_token_is_let_through(self):
+		auth = web.Auth('token')
 		self.assertTrue(auth.check({'X-Interplanetar-Token': 'token'}))
 		self.assertFalse(auth.check({'X-Interplanetar-Token': 'other'}))
+		self.assertFalse(auth.check({}))
+
+	def test_a_token_that_is_not_ascii_is_refused_not_an_error(self):
+		self.assertFalse(web.Auth('token').check({'X-Interplanetar-Token': 'tökén'}))
 
 
 if __name__ == '__main__':

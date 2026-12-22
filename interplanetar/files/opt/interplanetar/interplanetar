@@ -26,11 +26,11 @@ def api(method, path, body=''):
 		return 1
 	conn = http.client.HTTPConnection('127.0.0.1', int(os.environ.get('INTERPLANETAR_PORT', web.PORT)), timeout=600)
 	try:
-		conn.request(method.upper(), path, body=body.encode(), headers={'X-Interplanetar-Token': web.ensure_token(), 'Content-Type': 'text/plain'})
+		conn.request(method.upper(), path, body=body.encode(), headers={'X-Interplanetar-Token': open(web.token_path()).read().strip(), 'Content-Type': 'text/plain'})
 		resp = conn.getresponse()
 		data = resp.read().decode('utf-8', 'replace')
 	except OSError as e:
-		print('No answer from the interplanetar API at 127.0.0.1:%d: %s. Is the container\'s controller running?' % (web.PORT, e), file=sys.stderr)
+		print('No answer from the interplanetar API at 127.0.0.1:%d: %s. Is the container\'s controller running?' % (conn.port, e), file=sys.stderr)
 		return 1
 	print(data)
 	if resp.status >= 400:

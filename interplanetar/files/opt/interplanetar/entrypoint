@@ -1,0 +1,51 @@
+#!/bin/bash
+
+# The entrypoint of the container. Started as root, it hands the repository (IPFS_PATH) and the
+# runtime directory to the user of interplanetar (IPFS_UID:IPFS_GID, 1000:1000 by default),
+# becomes that user, keeping only NET_ADMIN when the container has it (tc, the UDP buffers of
+# QUIC), and runs tini with the controller. Started as another user (user: in the compose file),
+# or with IPFS_UID=0, it runs the controller as it is.
+
+uid=${IPFS_UID:-1000}
+gid=${IPFS_GID:-$uid}
+run=${INTERPLANETAR_RUN:-/run/interplanetar}
+start=(/usr/bin/tini -- /usr/local/bin/interplanetar run)
+
+fail()
+{
+	echo "interplanetar: $*" >&2
+	exit 1
+}
+
+if [ "$(id -u)" != 0 ]
+then
+	exec "${start[@]}"
+fi
+[[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || fail "IPFS_UID=$uid, IPFS_GID=$gid: both are numbers (1000 by default)"
+if [ $uid = 0 ]
+then
+	echo 'interplanetar: IPFS_UID=0, running as root' >&2
+	exec "${start[@]}"
+fi
+
+mkdir -p "$run" || fail "Can not make $run: with a read-only root, mount a tmpfs on /run (tmpfs: [/run])"
+chmod 0700 "$run" && chown $uid:$gid "$run" || fail "Can not hand $run to $uid:$gid: the container needs the capability CHOWN (cap_add: [CHOWN])"
+mkdir -p "$IPFS_PATH" || fail "Can not make $IPFS_PATH: mount a volume there"
+# a look two levels deep finds a repository of 0.1.0 (root's) or files made by docker exec as root;
+# only then is the whole of it walked, which takes a while for a large one
+other=$(find "$IPFS_PATH" -maxdepth 2 \( \! -user $uid -o \! -group $gid \) -print -quit)
+if [ -n "$other" ]
+then
+	echo "interplanetar: handing $IPFS_PATH to $uid:$gid ($other is $(stat -c %u:%g "$other"))"
+	find "$IPFS_PATH" \( \! -user $uid -o \! -group $gid \) -exec chown -h $uid:$gid {} + \
+		|| fail "Can not hand $IPFS_PATH to $uid:$gid: the container needs the capabilities CHOWN and DAC_OVERRIDE (cap_add)"
+fi
+
+caps=()
+if (( 0x$(awk '/^CapBnd/ {print $2}' /proc/self/status) >> 12 & 1 ))
+then
+	caps=(--inh-caps=+net_admin --ambient-caps=+net_admin)
+fi
+setpriv --reuid=$uid --regid=$gid --clear-groups true \
+	|| fail "Can not become $uid:$gid: the container needs the capabilities SETUID and SETGID (cap_add)"
+exec setpriv --reuid=$uid --regid=$gid --clear-groups --no-new-privs "${caps[@]}" "${start[@]}"

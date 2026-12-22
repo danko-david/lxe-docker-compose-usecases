@@ -63,6 +63,8 @@ Features:
 		enable "ipfs config --json Experimental.Libp2pStreamMounting true" if this feature requested
 		IPFS_P2P_LISTEN=vpn|vpn.home.intra.net:1194,web|localhost:80 - this start listen on /x/vpn and forwards to vpn.home.intra.net:1194 and similar with /x/web
 		IPFS_P2P_FORWARD=vpn|/ip4/127.0.0.1/tcp/3000|/p2p/PEER_ID - start listening on 3000 tcp and forward connection to PEER_ID's vpn service
+	- WebDAV interface that serves /ipfs /ipns and mfs
+		IPFS_DAV=false (default option), can be: true,ro true,rw, true,nomfs (enabled but mfs disabled), true,port=6000 (alternative port)
 
 Other function on web interface:
 	Walk and edit MFS like file management interface likw we did in tribble

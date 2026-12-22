@@ -1,0 +1,27 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1 -e IPFS_DAV=true,rw
+node=$PREFIX-n1
+# $1: method, $2: path, then curl options; prints the body, then the status code on a line of its own
+dav()
+{
+	docker exec $node curl -s -w '\n%{http_code}' -X "$1" "${@:3}" "localhost:5082$2"
+}
+wait_for 'WebDAV on port 5082' 10 "api $node GET /api/dav | grep -q '\"listening\": true'"
+[ "$(dav MKCOL /mfs/dav | tail -1)" = 201 ] || fail 'MKCOL did not make /mfs/dav'
+[ "$(dav PUT /mfs/dav/hello.txt --data-binary 'hello webdav' | tail -1)" = 201 ] || fail 'PUT did not write /mfs/dav/hello.txt'
+[ "$(dav GET /mfs/dav/hello.txt | head -1)" = 'hello webdav' ] || fail 'GET did not read back what PUT wrote into MFS'
+[ "$(dav GET /mfs/dav/hello.txt -H 'Range: bytes=6-' | head -1)" = 'webdav' ] || fail 'a range of the file was not read'
+cid=$(docker exec $node ipfs files stat --hash /dav/hello.txt)
+[ "$(dav GET /ipfs/$cid | head -1)" = 'hello webdav' ] || fail "GET /ipfs/$cid did not read the file by its CID"
+dir=$(docker exec $node ipfs files stat --hash /dav)
+dav PROPFIND /ipfs/$dir -H 'Depth: 1' | grep -q "<D:href>/ipfs/$dir/hello.txt</D:href>" || fail "PROPFIND /ipfs/$dir did not list hello.txt"
+[ "$(dav COPY /ipfs/$dir -H 'Destination: /mfs/copy' | tail -1)" = 201 ] || fail "COPY from /ipfs/$dir into /mfs/copy failed"
+[ "$(docker exec $node ipfs files read /copy/hello.txt)" = 'hello webdav' ] || fail 'the COPY from /ipfs is not in MFS'
+dav PROPFIND /ipns -H 'Depth: 1' | grep -q "<D:href>/ipns/$(docker exec $node ipfs key list -l | awk '$2 == "self" {print $1}')/</D:href>" || fail '/ipns does not list the key of the node'
+docker exec $node ipfs name publish --allow-offline /ipfs/$dir > /dev/null
+[ "$(dav GET /ipns/$(peer_id $node)/hello.txt | head -1)" = 'hello webdav' ] || fail 'GET through the IPNS name of the node did not read the file'
+[ "$(dav PUT /ipfs/$dir/new.txt --data-binary x | tail -1)" = 403 ] || fail 'PUT into /ipfs was not refused'
+[ "$(dav DELETE /mfs/dav | tail -1)" = 204 ] || fail 'DELETE did not remove /mfs/dav'

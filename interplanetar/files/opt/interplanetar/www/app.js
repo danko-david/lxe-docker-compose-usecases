@@ -14,6 +14,7 @@ const PAGES = [
 	{ id: 'publish', title: 'Publish on IPNS', keys: ['IPFS_IPNS_PUBLISH'], status: '/api/ipns_publish' },
 	{ id: 'peering', title: 'Forced peering', keys: ['IPFS_FORCED_PEERS'], status: '/api/peers' },
 	{ id: 'p2p', title: 'P2P listen & forward', keys: ['IPFS_P2P_LISTEN', 'IPFS_P2P_FORWARD'], status: '/api/p2p' },
+	{ id: 'dav', title: 'WebDAV', keys: ['IPFS_DAV'], status: '/api/dav', hint: davHint },
 	{ id: 'network', title: 'Addresses & API', keys: ['IPFS_ADVERTISE_IPS', 'IPFS_EXPOSE_API', 'IPFS_DAEMON_FLAGS'] },
 	{ id: 'gc', title: 'Garbage collection', keys: ['IPFS_GC_INTERVAL'], status: '/api/gc', run: ['POST', '/api/gc', 'Collect garbage now'] },
 	{ id: 'tc', title: 'Traffic limits', keys: ['IPFS_TC_INGRESS_LIMIT', 'IPFS_TC_EGRESS_LIMIT'], status: '/api/tc' },
@@ -221,7 +222,27 @@ async function pageFeature(main, page) {
 		}
 		box.append(apiBox(lines));
 	}
+	if (page.hint) main.append(await page.hint());
 	for (const key of page.keys || []) main.append(settingEditor(settings[key]));
+}
+
+async function davHint() {
+	const st = await api('GET', '/api/dav');
+	const url = `${location.protocol}//${location.hostname}:${st.port || 5082}/`;
+	const user = status.auth ? 'USER:PASSWORD' : '';
+	const box = h('section', {}, h('h2', {}, 'Mount it'),
+		h('p', { class: 'help' }, `${url}ipfs/<CID>/… and ${url}ipns/<name>/… are read-only; ${url}mfs/… is the MFS, writable with rw. `,
+			'A directory under /ipfs is not listed there: open it by its CID. The port has to be published (127.0.0.1:5082:5082 in the compose file).'));
+	if (!st.enabled) box.append(h('p', { class: 'help' }, 'WebDAV is off: set IPFS_DAV below to true.'));
+	box.append(apiBox([
+		['Mount it with davfs2 (apt install davfs2)', `sudo mount -t davfs ${url} /mnt/ipfs`],
+		['rclone, without mounting', `rclone lsd --webdav-url ${url}${user ? ' --webdav-user USER --webdav-pass $(rclone obscure PASSWORD)' : ''} :webdav:mfs`],
+		['GNOME Files, KDE Dolphin: type into the address bar', url.replace(/^http/, 'dav')],
+		['Read a file with curl', `curl${user ? ' -u ' + user : ''} ${url}ipfs/bafy.../file.txt`],
+		['Upload a file into MFS with curl (rw)', `curl${user ? ' -u ' + user : ''} -T file.txt ${url}mfs/file.txt`],
+		['List a directory', `curl${user ? ' -u ' + user : ''} -X PROPFIND -H 'Depth: 1' ${url}mfs/`],
+	]));
+	return box;
 }
 
 async function pageFiles(main) {

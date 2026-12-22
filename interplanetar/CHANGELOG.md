@@ -1,3 +1,9 @@
+0.2.0:
+	- WebDAV (IPFS_DAV, off by default): /ipfs/<CID>/... and /ipns/<name>/... read-only, the MFS under /mfs/..., to mount with davfs2, rclone or a file manager. Port 5082, the same users as the web interface. Options after true: rw makes /mfs writable (read-only by default), nomfs leaves it out, port=6000 another port. A COPY from /ipfs into /mfs keeps a CID in the node. A page in the web interface with its status and the commands to mount it; GET /api/dav.
+	- nginx in front of the web interface, the API and WebDAV: it checks the passwords, cuts off slow clients, limits connections and the size of API requests, streams uploads and downloads, and logs failed requests. The Python servers listen only inside the container and take only what nginx hands on (and interplanetar api).
+	- Runs as the user interplanetar (uid 1000, IPFS_UID and IPFS_GID choose others) instead of root, with no capability but NET_ADMIN when given; a repository owned by root is handed over at the first start. The shares and the scripts have to be readable by that user: see "Upgrading from 0.1.0" in the README.
+	- A read-only root file system works (read_only: true, tmpfs on /tmp and /run); the compose file drops every capability it does not need.
+	- A health check of the container: healthy while the node is online (/healthz on port 5080, without a password).
 0.1.0:
 	First version: a Kubo IPFS node (0.43.2) set up by environment variables, with a web interface and an HTTP API to change the settings while it runs.
 	- Respawner: the daemon is started again when it exits; settings that Kubo reads only at its start (advertised IPs, exposed API, daemon flags) raise need_restart until the node is restarted from the web interface or the API.

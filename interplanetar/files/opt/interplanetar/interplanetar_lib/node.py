@@ -107,7 +107,10 @@ class Node:
 			try:
 				self.prepare()
 			except RuntimeError as e:
-				self.log.error('Preparing the repository failed: %s. Trying again in %ds' % (e, CRASH_PAUSE))
+				hint = ''
+				if 'permission denied' in str(e):
+					hint = ' Files of %s belong to another user than %d: restart the container, which hands them over, or chown -R them.' % (state.ipfs_path(), os.getuid())
+				self.log.error('Preparing the repository failed: %s.%s Trying again in %ds' % (e, hint, CRASH_PAUSE))
 				time.sleep(CRASH_PAUSE)
 				continue
 			run_script('IPFS_SCRIPT_BEFORE', state.Log('scripts'))

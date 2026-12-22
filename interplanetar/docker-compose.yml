@@ -5,9 +5,23 @@ services:
     restart: unless-stopped
     # time for the cleanup script and a clean stop of the daemon
     stop_grace_period: 1m
-    # required for tc, network bandwidth limiting (IPFS_TC_INGRESS_LIMIT, IPFS_TC_EGRESS_LIMIT),
-    # and lets QUIC raise its UDP buffers (no "failed to sufficiently increase receive buffer size")
+    # nothing in the image changes while it runs: what interplanetar keeps is in /ipfs, the rest in tmpfs
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     cap_add:
+      # the entrypoint hands /ipfs to the user of interplanetar (IPFS_UID, 1000) and becomes that user
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
+      # required for tc, network bandwidth limiting (IPFS_TC_INGRESS_LIMIT, IPFS_TC_EGRESS_LIMIT),
+      # and lets QUIC raise its UDP buffers (no "failed to sufficiently increase receive buffer size")
       - NET_ADMIN
     environment:
       # user:bcrypt-hash pairs of the web interface: docker compose run --rm --entrypoint interplanetar ipfs hash admin
@@ -24,16 +38,23 @@ services:
       - IPFS_TC_EGRESS_LIMIT
       - IPFS_P2P_LISTEN
       - IPFS_P2P_FORWARD
+      # WebDAV of /ipfs, /ipns and MFS on port 5082: true (MFS read-only), true,rw, true,nomfs, true,port=6000
+      - IPFS_DAV
       # IPFS_SCRIPT_BEFORE, _ONLINE, _CLEANUP, _EXIT: the path of an executable file, or shell commands
       # (a YAML block | for several lines);
       # IPFS_SCRIPT_CRON: crontab lines, "0 3 * * * ipfs repo verify"
       - IPFS_SCRIPT_CRON
       - IPFS_DAEMON_FLAGS
+      # the user that runs interplanetar, and owns /ipfs and reads the shares: 1000 by default
+      - IPFS_UID
+      - IPFS_GID
     ports:
       - 4001:4001/tcp
       - 4001:4001/udp
       # the web interface and the API: only on this machine, put a TLS proxy in front for more
       - 127.0.0.1:5080:5080
+      # WebDAV, with IPFS_DAV=true
+      - 127.0.0.1:5082:5082
     volumes:
       - ./data/ipfs:/ipfs
       - ./data/share:/mnt/share:ro

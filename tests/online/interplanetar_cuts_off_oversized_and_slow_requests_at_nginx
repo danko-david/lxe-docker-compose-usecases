@@ -1,0 +1,17 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1
+node=$PREFIX-n1
+url=$(web_url $node)
+head -c 2000000 /dev/zero > $TMP/big
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X PUT --data-binary @$TMP/big $url/api/settings/IPFS_GC_INTERVAL)" = 413 ] || fail 'an API request of 2 MB was not refused with 413'
+[ "$(curl -s -o /dev/null -w '%{http_code}' --data-binary @$TMP/big "$url/api/mfs/write?path=/big")" = 200 ] || fail 'an upload of 2 MB into MFS was refused'
+docker exec $node curl -s -o /dev/null -w '%{http_code}' localhost:15080/api/status | grep -qx 403 || fail 'the API answered without the token, past nginx'
+# a request that never ends its headers is cut off after 30 seconds
+host=${url#http://}
+start=$(date +%s)
+timeout 60 bash -c "exec 3<>/dev/tcp/${host%:*}/${host#*:}; printf 'GET / HTTP/1.1\r\nHost: x\r\n' >&3; cat <&3 > /dev/null" || fail 'a request with unfinished headers was not cut off within 60 seconds'
+took=$(( $(date +%s) - start ))
+[ $took -ge 25 ] && [ $took -le 40 ] || fail "a request with unfinished headers was cut off after $took seconds, not 30"

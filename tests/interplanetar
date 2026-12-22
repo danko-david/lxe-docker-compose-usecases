@@ -5,18 +5,31 @@ IMAGE=interplanetar:test
 PREFIX=ipt-test-$$
 NODES=()
 TMP=$(mktemp -d)
-trap 'docker rm -f ${NODES[@]} > /dev/null 2>&1; docker network rm $PREFIX > /dev/null 2>&1; rm -rf $TMP' EXIT
+cleanup()
+{
+	docker rm -f ${NODES[@]} > /dev/null 2>&1
+	docker network rm $PREFIX > /dev/null 2>&1
+	docker volume ls -q --filter name=$PREFIX | xargs -r docker volume rm > /dev/null
+	rm -rf $TMP
+}
+trap cleanup EXIT
 
 docker build -q -t $IMAGE ${ROOT}/interplanetar > /dev/null || fail "The build of interplanetar failed: run docker build ${ROOT}/interplanetar to see why"
 docker network create $PREFIX > /dev/null
 
-# $1: name, then options of docker run (-e, -v, --cap-add). Waits until the node is online.
+# What the compose file gives the container: a read-only root, tmpfs on /tmp and /run, no
+# capabilities but those the entrypoint needs to hand /ipfs to its user
+HARDENED=(--read-only --tmpfs /tmp --tmpfs /run --security-opt no-new-privileges --cap-drop ALL
+	--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add SETUID --cap-add SETGID)
+
+# $1: name, then options of docker run (-e, -v, --cap-add). Runs it hardened as the compose file
+# does and waits until the node is online.
 start_node()
 {
 	local name=$PREFIX-$1
 	shift
 	NODES+=($name)
-	docker run -d --name $name --network $PREFIX "$@" $IMAGE > /dev/null
+	docker run -d --name $name --network $PREFIX "${HARDENED[@]}" "$@" $IMAGE > /dev/null
 	wait_for "$name online" 90 "api $name GET /api/status | grep -q '\"online\": true'"
 }
 
@@ -63,7 +76,7 @@ start_chrome()
 	"$chrome" --headless=new --disable-gpu --no-sandbox --no-first-run --user-data-dir=$TMP/chrome \
 		--remote-debugging-port=$CHROME_PORT "$1" > $TMP/chrome.log 2>&1 &
 	CHROME_PID=$!
-	trap 'kill $CHROME_PID 2> /dev/null; wait $CHROME_PID 2> /dev/null; docker rm -f ${NODES[@]} > /dev/null 2>&1; docker network rm $PREFIX > /dev/null 2>&1; rm -rf $TMP' EXIT
+	trap 'kill $CHROME_PID 2> /dev/null; wait $CHROME_PID 2> /dev/null; cleanup' EXIT
 	wait_for 'Chrome to answer' 20 "chrome_eval 'document.readyState'"
 	sleep 5
 }

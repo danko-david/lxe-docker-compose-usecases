@@ -1,10 +1,10 @@
-# The web interface and the HTTP API on port 5080. The pages (www/) only use the API, so what
-# the page does can be done with curl, and each page shows how. Basic auth with the bcrypt
-# hashes of IPFS_WEB_AUTHS; scripts inside the container use the token of
-# $IPFS_PATH/lxe-interplanetar/settings/api_token instead (interplanetar api ...).
+# The web interface and the HTTP API, on 127.0.0.1:15080 behind nginx (front.py), which serves
+# them on port 5080. The pages (www/) only use the API, so what the page does can be done with
+# curl, and each page shows how. nginx checks the passwords of IPFS_WEB_AUTHS and hands each
+# request on with the token of $IPFS_PATH/lxe-interplanetar/settings/api_token; scripts inside
+# the container send that token themselves (interplanetar api ...). A request without it is
+# refused.
 
-import base64
-import hashlib
 import hmac
 import http.server
 import json
@@ -16,10 +16,10 @@ import socketserver
 import threading
 import urllib.parse
 
-from . import kubo, settings as S, state
+from . import front, kubo, settings as S, state
 
 WWW = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'www')
-PORT = 5080
+PORT = front.WEB_INTERNAL_PORT
 MAX_BODY = 1024 * 1024
 
 
@@ -30,10 +30,12 @@ class ApiError(Exception):
 
 
 def token_path():
-	return os.path.join(state.home('settings'), 'api_token')
+	"""Makes no directory: interplanetar api, which may run as root, only reads the token."""
+	return os.path.join(state.ipfs_path(), 'lxe-interplanetar', 'settings', 'api_token')
 
 
 def ensure_token():
+	state.home('settings')
 	p = token_path()
 	if not os.path.exists(p):
 		fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -44,37 +46,14 @@ def ensure_token():
 
 
 class Auth:
-	def __init__(self, users, token):
-		self.users = users
-		self.token = token
-		self.good = set()
-		self.lock = threading.Lock()
+	"""Lets through what carries the API token: nginx, after it checked the password, and the
+	scripts of the container."""
+
+	def __init__(self, token):
+		self.token = token.encode()
 
 	def check(self, headers):
-		if self.token and hmac.compare_digest(headers.get('X-Interplanetar-Token', ''), self.token):
-			return True
-		if not self.users:
-			return True
-		header = headers.get('Authorization', '')
-		if not header.startswith('Basic '):
-			return False
-		digest = hashlib.sha256(header.encode()).hexdigest()
-		with self.lock:
-			if digest in self.good:
-				return True
-		try:
-			user, _, password = base64.b64decode(header[6:]).decode('utf-8').partition(':')
-		except (ValueError, UnicodeDecodeError):
-			return False
-		hashed = self.users.get(user)
-		if not hashed:
-			return False
-		import bcrypt
-		if bcrypt.checkpw(password.encode(), hashed.replace('$2y$', '$2b$', 1).encode()):
-			with self.lock:
-				self.good.add(digest)
-			return True
-		return False
+		return hmac.compare_digest(headers.get('X-Interplanetar-Token', '').encode('utf-8', 'replace'), self.token)
 
 
 def setting_view(settings, s):
@@ -91,6 +70,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 	auth = None
 	protocol_version = 'HTTP/1.1'
 	server_version = 'interplanetar'
+	# a connection that sends nothing for this long is closed (StreamRequestHandler sets it on the socket)
+	timeout = 300
 
 	def log_message(self, fmt, *args):
 		pass
@@ -150,14 +131,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 		url = urllib.parse.urlsplit(self.path)
 		self.query = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query, keep_blank_values=True).items()}
 		if not self.auth.check(self.headers):
-			body = b'{"error": "Log in: user and password of IPFS_WEB_AUTHS"}'
-			self.send_response(401)
-			self.send_header('WWW-Authenticate', 'Basic realm="interplanetar", charset="UTF-8"')
-			self.send_header('Content-Type', 'application/json')
-			self.send_header('Content-Length', str(len(body)))
-			self.end_headers()
-			self.wfile.write(body)
-			return
+			self.close_connection = True
+			return self.send_json({'error': 'Only through port %d (nginx), or with the token of %s (interplanetar api)' % (front.WEB_PORT, token_path())}, 403)
 		try:
 			if not url.path.startswith('/api/'):
 				return self.static(url.path)
@@ -210,7 +185,7 @@ def api_status(h):
 	app = h.app
 	st = app.node.status()
 	st['version'] = app.version
-	st['auth'] = bool(h.auth.users)
+	st['auth'] = bool(app.settings.get('IPFS_WEB_AUTHS'))
 	wanted = app.features.wanted_status()
 	st['wanted'] = {'pending': wanted['pending'], 'satisfied': wanted['satisfied']}
 	st['setting_errors'] = dict(app.settings.errors)
@@ -287,6 +262,20 @@ def api_p2p(h):
 
 def api_tc(h):
 	return h.app.tc.status
+
+
+def api_dav(h):
+	st = h.app.dav.status()
+	if st['enabled']:
+		st['port'] = h.app.settings.get('IPFS_DAV')['port']
+		st['listening'] = st['listening'] and h.app.front.dav_port == st['port']
+		st['error'] = h.app.front.dav_error or st['error']
+	return st
+
+
+def api_health(h):
+	online = h.app.node.online
+	h.send_json({'online': online}, 200 if online else 503)
 
 
 def api_gc(h):
@@ -409,6 +398,7 @@ KEY = r'(IPFS_[A-Z0-9_]+)'
 ROUTES = [
 	('GET', r'/api/?', api_index),
 	('GET', r'/api/status', api_status),
+	('GET', r'/api/health', api_health),
 	('GET', r'/api/settings', api_settings),
 	('GET', r'/api/settings/' + KEY, api_setting),
 	('PUT', r'/api/settings/' + KEY, api_setting_put),
@@ -421,6 +411,7 @@ ROUTES = [
 	('GET', r'/api/peers', api_peers),
 	('GET', r'/api/p2p', api_p2p),
 	('GET', r'/api/tc', api_tc),
+	('GET', r'/api/dav', api_dav),
 	('GET', r'/api/gc', api_gc),
 	('POST', r'/api/gc', api_gc_run),
 	('GET', r'/api/cron', api_cron),
@@ -447,7 +438,7 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def serve(app, port=PORT):
 	Handler.app = app
-	Handler.auth = Auth(app.settings.get('IPFS_WEB_AUTHS'), ensure_token())
-	if not Handler.auth.users:
-		state.Log('web').info('IPFS_WEB_AUTHS is empty: the web interface and the API on port %d ask for no password' % port)
-	Server(('0.0.0.0', port), Handler).serve_forever()
+	Handler.auth = Auth(ensure_token())
+	if not app.settings.get('IPFS_WEB_AUTHS'):
+		state.Log('web').info('IPFS_WEB_AUTHS is empty: the web interface and the API on port %d ask for no password' % front.WEB_PORT)
+	Server(('127.0.0.1', port), Handler).serve_forever()

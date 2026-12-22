@@ -1,0 +1,11 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+# a repository as interplanetar 0.1.0 left it: made and owned by root
+docker run --rm -v $PREFIX-repo:/ipfs --entrypoint ipfs $IMAGE init --empty-repo > /dev/null
+[ "$(docker run --rm -v $PREFIX-repo:/ipfs --entrypoint stat $IMAGE -c %u /ipfs/config)" = 0 ] || fail 'the repository of the test is not owned by root'
+peer=$(docker run --rm -v $PREFIX-repo:/ipfs --entrypoint ipfs $IMAGE config Identity.PeerID)
+start_node n1 -v $PREFIX-repo:/ipfs
+[ "$(peer_id $PREFIX-n1)" = "$peer" ] || fail 'the node did not start with the repository it was given'
+[ "$(docker exec $PREFIX-n1 find /ipfs \! -user 1000 | head -3)" = '' ] || fail "files of /ipfs are not owned by 1000: $(docker exec $PREFIX-n1 find /ipfs \! -user 1000 | head -3)"

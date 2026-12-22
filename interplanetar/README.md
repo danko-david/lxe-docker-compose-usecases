@@ -3,7 +3,7 @@
 An IPFS node ([Kubo](https://github.com/ipfs/kubo)) that is set up entirely by environment variables
 and keeps doing the chores around IPFS for you: following IPNS names, sharing directories without
 copying them, waiting for rare CIDs, publishing MFS on IPNS, keeping peers connected, tunnelling TCP
-services over libp2p. A web interface on port 5080 changes the same settings while it runs, and each
+services over libp2p, serving IPFS and MFS over WebDAV. A web interface on port 5080 changes the same settings while it runs, and each
 of its pages shows the `curl` call of the HTTP API that does the same: an admin interface and the
 developer documentation in one.
 
@@ -18,9 +18,22 @@ services:
     image: lxeu/interplanetar
     restart: unless-stopped
     stop_grace_period: 1m
-    # required for tc, network bandwidth limiting (IPFS_TC_INGRESS_LIMIT, IPFS_TC_EGRESS_LIMIT),
-    # and lets QUIC raise its UDP buffers (no "failed to sufficiently increase receive buffer size")
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     cap_add:
+      # the entrypoint hands /ipfs to the user of interplanetar (1000) and becomes that user
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
+      # required for tc, network bandwidth limiting (IPFS_TC_INGRESS_LIMIT, IPFS_TC_EGRESS_LIMIT),
+      # and lets QUIC raise its UDP buffers (no "failed to sufficiently increase receive buffer size")
       - NET_ADMIN
     environment:
       IPFS_SHARE: /mnt/share:/shared
@@ -44,7 +57,23 @@ The files of `./data/share` appear in MFS under `/shared`, and stay in step with
 
 ## How it runs
 
-- `interplanetar run` (the entrypoint, under `tini`) initialises the repository in `IPFS_PATH`
+- The entrypoint starts as root only to hand `/ipfs` (and `/run/interplanetar`) to the user
+  `interplanetar` (uid and gid 1000, `IPFS_UID` and `IPFS_GID` choose others), then becomes that
+  user, keeping only `NET_ADMIN` when the container has it. Everything after runs as that user:
+  `tini`, the controller, Kubo, nginx and the scripts. A repository that root owns, as 0.1.0 left
+  it, is handed over at the first start.
+- The root file system can be read-only (`read_only: true`): interplanetar writes only into
+  `/ipfs` and the tmpfs on `/tmp` and `/run`.
+- nginx serves the web interface and the API on port 5080 and WebDAV on its port, in front of the
+  Python servers, which listen only inside the container (127.0.0.1:15080, 15082) and take only
+  requests nginx hands on. nginx checks the passwords, cuts off clients that send their request
+  slower than 30 seconds for the headers or 60 seconds between parts of the body, takes at most
+  64 connections from one address (more get 429), and at most 1 MB a request to the API, except
+  uploads (`/api/mfs/write`, WebDAV). Uploads and downloads pass through without being stored.
+  Failed requests and refused logins are in the `nginx` log. When nginx exits, it is started again.
+- The health check of the container (`docker ps`, `docker inspect`) asks `/healthz` on port 5080,
+  without a password: healthy while the node is online.
+- `interplanetar run` (under `tini`) initialises the repository in `IPFS_PATH`
   (`/ipfs`) if there is none, writes the settings Kubo reads at its start into its config, runs
   `IPFS_SCRIPT_BEFORE` and starts `ipfs daemon`. When the daemon exits it is started again (after
   10 seconds if it crashed).
@@ -81,6 +110,7 @@ sizes are bytes or a number with `KB`, `MB`, `GB`, `TB`, counted in 1024s (`500M
 | `IPFS_TC_INGRESS_LIMIT`, `IPFS_TC_EGRESS_LIMIT` | `20MB` | Limits what the main interface of the container receives and sends, in bytes per second. Needs `cap_add: [NET_ADMIN]`. |
 | `IPFS_P2P_LISTEN` | `vpn\|vpn.home.intra.net:1194,web\|localhost:80` | Other peers can open `/x/vpn` of this node; each stream is connected to `vpn.home.intra.net:1194`. |
 | `IPFS_P2P_FORWARD` | `vpn\|/ip4/0.0.0.0/tcp/3000\|/p2p/$PEER` | Listens on port 3000 of the container and connects each connection to `/x/vpn` of the peer. Use `0.0.0.0` and publish the port to reach it from outside the container. |
+| `IPFS_DAV` | `true,rw,port=5082` | WebDAV, off by default (`false`). `true`: on port 5082, `/ipfs/<CID>/...` and `/ipns/<name>/...` read-only, `/mfs/...` the MFS, read-only too. Options after `true`, separated by commas: `rw` makes `/mfs` writable (`ro`, the default, keeps it read-only), `nomfs` leaves `/mfs` out, `port=6000` listens on another port. Same users as the web interface. See [WebDAV](#webdav). |
 | `IPFS_CHAT_KEEP` | `100KB` | How much of the chat with each peer is kept (100KB by default). |
 | `IPFS_DAEMON_FLAGS` | `--enable-gc --routing=autoclient` | Extra flags of `ipfs daemon`. Restart. |
 
@@ -88,6 +118,7 @@ Set only by the environment, shown but not changed by the web interface:
 
 | Variable | What it does |
 | :--- | :--- |
+| `IPFS_UID`, `IPFS_GID` | The user that runs interplanetar, owns `/ipfs` and has to be able to read the shares, 1000 by default. `IPFS_UID=0` runs everything as root, as 0.1.0 did. |
 | `IPFS_PATH` | The repository, `/ipfs` by default. Kubo's filestore takes files only from under the parent directory of `IPFS_PATH`, so with the default a share can be anywhere; keep it one level under `/`. |
 | `IPFS_WEB_AUTHS` | `user1:$hash1,user2:$hash2`, bcrypt hashes. Without it the web interface and the API ask for no password. |
 | `IPFS_SCRIPT_BEFORE` | Run before every start of the daemon, after the repository is initialised and configured: the place for `ipfs config` of your own. |
@@ -155,6 +186,34 @@ peer) over the libp2p protocol `/x/lxe-interplanetar-chat/1`. The *Chat* page, o
 curl -X POST http://127.0.0.1:5080/api/chat/12D3KooW... --data-binary 'Hello from the other side'
 curl http://127.0.0.1:5080/api/chat/12D3KooW...
 ```
+
+## WebDAV
+
+With `IPFS_DAV=true` the node is a WebDAV server on port 5082 (publish it: `127.0.0.1:5082:5082`):
+
+| Path | |
+| :--- | :--- |
+| `/ipfs/<CID>/...` | Any content of IPFS by its CID, fetched from the network when it is not in the node. Read-only. `/ipfs/` itself lists nothing: open a directory by its CID. |
+| `/ipns/<name>/...` | What an IPNS name points to now (resolved at most once a minute). Read-only. `/ipns/` lists the keys of the node. |
+| `/mfs/...` | The node's MFS, the same as the *Files* page. Read-only unless `IPFS_DAV=true,rw`; left out with `nomfs`. |
+
+```bash
+sudo apt install davfs2
+sudo mount -t davfs http://127.0.0.1:5082/ /mnt/ipfs
+ls /mnt/ipfs/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/
+rclone copy --webdav-url http://127.0.0.1:5082/ :webdav:mfs/shared ./shared
+curl -T notes.txt http://127.0.0.1:5082/mfs/notes/notes.txt              # with rw
+curl -X COPY -H 'Destination: /mfs/keep/rare.pdf' http://127.0.0.1:5082/ipfs/bafy.../rare.pdf
+```
+
+In GNOME Files or Dolphin, type `dav://127.0.0.1:5082/` into the address bar. A file is read in
+parts (`Range`), so a video plays from the middle without fetching the whole of it. A `COPY` from
+`/ipfs` into `/mfs` keeps the CID in the node, as the *Copy here* of the web interface does.
+
+nginx serves it and asks for the users of `IPFS_WEB_AUTHS`; without them, for no password, like
+the web interface. Over a network, put a TLS proxy in front of it (`davs://`). With `rw`, the server answers `LOCK`
+(Finder and Windows mount read-only without it) but locks nothing: two clients writing the same file
+at once overwrite each other. Properties a client sets (`PROPPATCH`) are not kept.
 
 ## Examples
 
@@ -276,14 +335,29 @@ watch each: raise `fs.inotify.max_user_watches` on the host if the `share` log s
       IPFS_TC_EGRESS_LIMIT: 2MB
 ```
 
+## Upgrading from 0.1.0
+
+- interplanetar no longer runs as root but as uid 1000 (`IPFS_UID`). The repository is handed to
+  it at the first start, which takes a while for a large one. **The shared directories
+  (`IPFS_SHARE`) and the scripts have to be readable by that user**, the scripts executable;
+  choose `IPFS_UID`/`IPFS_GID` to match their owner on the host. Scripts that need root
+  (installing packages in `IPFS_SCRIPT_BEFORE`) no longer can: build an image of your own on top,
+  or set `IPFS_UID=0`.
+- Take over `read_only`, `tmpfs`, `security_opt`, `cap_drop` and `cap_add` of the compose file
+  above. Without `cap_drop` the container works the same, with more rights than it needs.
+- The API takes requests only through port 5080. Scripts in the container keep using
+  `interplanetar api`, which reaches it from the inside.
+
 ## Ports and volumes
 
 | | |
 | :--- | :--- |
 | `4001/tcp`, `4001/udp` | The IPFS swarm (TCP, QUIC). Publish them for others to reach the node. |
-| `5080/tcp` | The web interface and the HTTP API of interplanetar. |
+| `5080/tcp` | The web interface and the HTTP API of interplanetar, through nginx. `/healthz` is the health check. |
+| `5082/tcp` | WebDAV, only with `IPFS_DAV=true` (another port with `port=`). |
 | `5001/tcp` | The Kubo RPC API, only with `IPFS_EXPOSE_API=true`. |
-| `/ipfs` | The repository (`IPFS_PATH`) with `lxe-interplanetar/`. Keep it on a volume. |
+| `/ipfs` | The repository (`IPFS_PATH`) with `lxe-interplanetar/`, owned by `IPFS_UID`. Keep it on a volume. |
+| `/run`, `/tmp` | tmpfs, with a read-only root: the config of nginx, temporary files. |
 
 ### UDP buffers of QUIC
 

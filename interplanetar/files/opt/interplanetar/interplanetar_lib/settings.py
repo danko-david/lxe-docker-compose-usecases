@@ -188,6 +188,50 @@ def parse_p2p_forward(value):
 	return out
 
 
+DAV_PORT = 5082
+TAKEN_PORTS = {4001: 'the IPFS swarm', 5001: 'the Kubo API', 5080: 'the web interface', 5081: 'the chat inside the container',
+	8080: 'the gateway of Kubo inside the container', 15080: 'the web interface inside the container',
+	15082: 'WebDAV inside the container'}
+
+
+def parse_dav(value):
+	"""false (or empty): off; true, then options: ro (the default) or rw, nomfs, port=<port>.
+	None, or {'port', 'write', 'mfs'}."""
+	words = entries(value)
+	if not words:
+		return None
+	try:
+		on = parse_bool(words[0])
+	except SettingError:
+		raise SettingError('IPFS_DAV "%s" does not start with true or false: true, true,rw, true,nomfs, true,port=6000' % value)
+	if not on:
+		if words[1:]:
+			raise SettingError('IPFS_DAV "%s": options come after true (true,rw), not after false' % value)
+		return None
+	cfg = {'port': DAV_PORT, 'write': False, 'mfs': True}
+	modes = set()
+	for o in words[1:]:
+		ol = o.lower()
+		if ol in ('ro', 'rw'):
+			modes.add(ol)
+		elif ol == 'nomfs':
+			cfg['mfs'] = False
+		elif ol.startswith('port='):
+			if not re.fullmatch(r'\d{1,5}', ol[5:]) or not 1 <= int(ol[5:]) <= 65535:
+				raise SettingError('"%s" in IPFS_DAV is not a port: port=1..65535, like port=6000' % o)
+			cfg['port'] = int(ol[5:])
+			if cfg['port'] in TAKEN_PORTS:
+				raise SettingError('Port %d is %s: choose another for IPFS_DAV, like port=6000' % (cfg['port'], TAKEN_PORTS[cfg['port']]))
+		else:
+			raise SettingError('"%s" is not an option of IPFS_DAV: ro, rw, nomfs or port=<port>' % o)
+	if len(modes) > 1:
+		raise SettingError('IPFS_DAV has both ro and rw: choose one')
+	cfg['write'] = modes == {'rw'}
+	if cfg['write'] and not cfg['mfs']:
+		raise SettingError('IPFS_DAV has rw and nomfs: rw makes /mfs writable, which nomfs turns off; /ipfs and /ipns are read-only anyway')
+	return cfg
+
+
 def parse_flags(value):
 	try:
 		return shlex.split(value)
@@ -283,6 +327,9 @@ SETTINGS = [
 		fields=[{'name': 'service name', 'sep': '|'}, {'name': 'listen address', 'sep': '|'}, {'name': '/p2p/<peer ID>', 'sep': '|'}],
 		example='vpn|/ip4/0.0.0.0/tcp/3000|/p2p/12D3KooW...',
 		help='Listens on the address in the container and connects each connection to the service /x/<name> of the peer. Use /ip4/0.0.0.0 and publish the port to reach it from outside the container.'),
+	S('IPFS_DAV', 'WebDAV', parse_dav, default='false',
+		example='true,rw,port=5082',
+		help='true: WebDAV on port 5082 with /ipfs/<CID>/... and /ipns/<name>/... (read-only, content addressed) and /mfs/... (the MFS, read-only unless rw). Options after true, separated by commas: ro (the default) or rw, nomfs (no /mfs), port=<port>. Same users as the web interface. false: off.'),
 	S('IPFS_DAEMON_FLAGS', 'Daemon flags', parse_flags, restart=True,
 		example='--enable-gc --routing=autoclient',
 		help='Extra flags of "ipfs daemon". Takes effect after a restart of the node.'),
