@@ -41,8 +41,8 @@ function h(tag, attrs = {}, ...children) {
 	return el;
 }
 
-async function api(method, path, body) {
-	const opts = { method, headers: {} };
+async function api(method, path, body, signal) {
+	const opts = { method, headers: {}, signal };
 	if (body !== undefined) {
 		opts.body = body;
 		if (typeof body === 'string') opts.headers['Content-Type'] = 'text/plain';
@@ -54,6 +54,33 @@ async function api(method, path, body) {
 	if (!resp.ok) throw new Error((data && data.error) || `${method} ${path}: ${resp.status}`);
 	return data;
 }
+
+// --- pending operations -------------------------------------------------------------------
+
+// Runs fn behind a modal dialog with a progress indicator until it is done; the dialog shows
+// only when that takes longer than a moment (style.css). fn gets a signal for api() and a
+// function that sets the line under the title. With cancelable the dialog has a Cancel button
+// (and Escape), which breaks the request off and makes busy() throw an AbortError.
+async function busy(title, fn, cancelable = false) {
+	const abort = new AbortController();
+	const detail = h('p', { class: 'help mono', 'aria-live': 'polite' });
+	const button = cancelable && h('button', { class: 'plain', onclick: () => { button.disabled = true; abort.abort(); } }, 'Cancel');
+	const dialog = h('dialog', { class: 'busy', 'aria-label': title },
+		h('div', { class: 'busy-body' }, h('span', { class: 'progress', role: 'progressbar', 'aria-label': title }),
+			h('div', {}, h('h2', {}, title), detail)),
+		button ? h('div', { class: 'actions' }, button) : null);
+	dialog.addEventListener('cancel', ev => { ev.preventDefault(); if (button) button.click(); });
+	document.body.append(dialog);
+	dialog.showModal();
+	try {
+		return await fn(abort.signal, text => { detail.textContent = text; });
+	} finally {
+		dialog.close();
+		dialog.remove();
+	}
+}
+
+const cancelled = e => e.name === 'AbortError';
 
 // --- curl examples ------------------------------------------------------------------------
 
@@ -155,7 +182,7 @@ function settingEditor(s) {
 		onclick: async () => {
 			msg.replaceChildren();
 			try {
-				const r = await api('PUT', `/api/settings/${s.key}`, getValue());
+				const r = await busy('Saving ' + s.title, () => api('PUT', `/api/settings/${s.key}`, getValue()));
 				msg.append(h('p', { class: 'help' }, r.need_restart ? 'Saved. Restart the node to put it into effect.' : 'Saved and in effect.'));
 				refreshStatus();
 				render();
@@ -216,7 +243,7 @@ async function pageFeature(main, page) {
 		if (page.run) {
 			const out = h('div', {});
 			box.append(h('div', { class: 'actions' }, h('button', {
-				onclick: async () => { try { await api(page.run[0], page.run[1]); out.replaceChildren(h('p', { class: 'help' }, 'Started, see the log.')); } catch (e) { out.replaceChildren(errorBox(e)); } }
+				onclick: async () => { try { await busy(page.run[2], () => api(page.run[0], page.run[1])); out.replaceChildren(h('p', { class: 'help' }, 'Started, see the log.')); } catch (e) { out.replaceChildren(errorBox(e)); } }
 			}, page.run[2])), out);
 			lines.push([page.run[2], curl(page.run[0], page.run[1])]);
 		}
@@ -225,6 +252,10 @@ async function pageFeature(main, page) {
 	if (page.hint) main.append(await page.hint());
 	for (const key of page.keys || []) main.append(settingEditor(settings[key]));
 }
+
+const WINDOWS_CLIENT = 'HKLM\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters';
+const WINDOWS_FILE_SIZE = `reg add "${WINDOWS_CLIENT}" /v FileSizeLimitInBytes /t REG_DWORD /d 4294967295 /f && net stop WebClient && net start WebClient`;
+const WINDOWS_BASIC_AUTH = `reg add "${WINDOWS_CLIENT}" /v BasicAuthLevel /t REG_DWORD /d 2 /f && net stop WebClient && net start WebClient`;
 
 async function davHint() {
 	const st = await api('GET', '/api/dav');
@@ -236,12 +267,15 @@ async function davHint() {
 	if (!st.enabled) box.append(h('p', { class: 'help' }, 'WebDAV is off: set IPFS_DAV below to true.'));
 	box.append(apiBox([
 		['Mount it with davfs2 (apt install davfs2)', `sudo mount -t davfs ${url} /mnt/ipfs`],
+		['Windows: mount it as a drive, in a command prompt of a normal user', `net use I: ${url.replace(/\/$/, '')} /persistent:yes`],
+		['Windows: files over 50 MB (up to 4 GB), once, in a command prompt run as administrator', WINDOWS_FILE_SIZE],
+		status.auth && location.protocol === 'http:' ? ['Windows sends a password only over https: put a TLS proxy in front, or allow it without, as administrator', WINDOWS_BASIC_AUTH] : null,
 		['rclone, without mounting', `rclone lsd --webdav-url ${url}${user ? ' --webdav-user USER --webdav-pass $(rclone obscure PASSWORD)' : ''} :webdav:mfs`],
 		['GNOME Files, KDE Dolphin: type into the address bar', url.replace(/^http/, 'dav')],
 		['Read a file with curl', `curl${user ? ' -u ' + user : ''} ${url}ipfs/bafy.../file.txt`],
 		['Upload a file into MFS with curl (rw)', `curl${user ? ' -u ' + user : ''} -T file.txt ${url}mfs/file.txt`],
 		['List a directory', `curl${user ? ' -u ' + user : ''} -X PROPFIND -H 'Depth: 1' ${url}mfs/`],
-	]));
+	].filter(Boolean)));
 	return box;
 }
 
@@ -253,8 +287,31 @@ async function pageFiles(main) {
 	const parts = path.split('/').filter(Boolean);
 	const crumbs = h('div', { class: 'crumbs mono' }, h('a', { href: '#/files?path=/' }, '/'),
 		parts.map((p, i) => [h('a', { href: '#/files?path=' + encodeURIComponent('/' + parts.slice(0, i + 1).join('/')) }, p), i < parts.length - 1 ? '/' : '']));
-	const msg = h('div', {});
-	const act = async fn => { msg.replaceChildren(); try { await fn(); render(); } catch (e) { msg.append(errorBox(e)); } };
+	const msg = h('div', { id: 'files-msg' });
+	const msg_of = e => cancelled(e) ? h('p', { class: 'help' }, 'Cancelled.') : errorBox(e);
+	const act = async (title, fn, cancelable) => {
+		msg.replaceChildren();
+		try { await busy(title, fn, cancelable); render(); } catch (e) { msg.append(msg_of(e)); }
+	};
+	const upload = async files => {
+		msg.replaceChildren();
+		if (!files.length) { msg.append(errorBox('Choose a file first.')); return; }
+		let done = 0;
+		try {
+			await busy(files.length > 1 ? `Uploading ${files.length} files` : 'Uploading', async (signal, detail) => {
+				for (const f of files) {
+					detail(`${files.length > 1 ? `${done + 1} of ${files.length}: ` : ''}${f.name} (${fmtBytes(f.size)})`);
+					await api('POST', '/api/mfs/write?path=' + encodeURIComponent(join(f.name)), f, signal);
+					done++;
+				}
+			}, true);
+			render();
+		} catch (e) {
+			// the files before the one that broke off are there: list them, then say what happened
+			if (done) await render();
+			$('#files-msg').replaceChildren(msg_of(e), done ? h('p', { class: 'help' }, `${done} of ${files.length} files were uploaded.`) : '');
+		}
+	};
 	main.append(h('h1', {}, 'Files'), h('section', {}, crumbs, msg));
 	const box = main.lastChild;
 	let data;
@@ -266,8 +323,8 @@ async function pageFiles(main) {
 			h('td', {}, e.type === 'dir' ? '' : fmtBytes(e.size)),
 			h('td', { class: 'mono' }, e.cid),
 			h('td', {},
-				h('button', { class: 'plain', onclick: () => { const to = prompt('Move or rename to', full); if (to && to !== full) act(() => api('POST', `/api/mfs/mv?from=${encodeURIComponent(full)}&to=${encodeURIComponent(to)}`)); } }, 'Move'),
-				h('button', { class: 'plain', onclick: () => { if (confirm(`Remove ${full}?`)) act(() => api('POST', '/api/mfs/rm?path=' + encodeURIComponent(full))); } }, 'Remove')));
+				h('button', { class: 'plain', onclick: () => { const to = prompt('Move or rename to', full); if (to && to !== full) act('Moving ' + e.name, () => api('POST', `/api/mfs/mv?from=${encodeURIComponent(full)}&to=${encodeURIComponent(to)}`)); } }, 'Move'),
+				h('button', { class: 'plain', onclick: () => { if (confirm(`Remove ${full}?`)) act('Removing ' + e.name, () => api('POST', '/api/mfs/rm?path=' + encodeURIComponent(full))); } }, 'Remove')));
 	});
 	box.append(h('table', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Size'), h('th', {}, 'CID'), h('th', {}, '')), rows));
 	if (path !== '/') box.prepend(h('p', {}, h('a', { href: '#', onclick: ev => { ev.preventDefault(); go(path.split('/').slice(0, -1).join('/') || '/'); } }, '↑ up')));
@@ -276,9 +333,9 @@ async function pageFiles(main) {
 	const cid = h('input', { type: 'text', placeholder: 'CID or /ipfs/… path' });
 	const cidName = h('input', { type: 'text', placeholder: 'name here' });
 	box.append(
-		h('div', { class: 'actions' }, file, h('button', { onclick: () => act(async () => { for (const f of file.files) await api('POST', '/api/mfs/write?path=' + encodeURIComponent(join(f.name)), f); }) }, 'Upload')),
-		h('div', { class: 'row' }, dirName, h('button', { onclick: () => dirName.value && act(() => api('POST', '/api/mfs/mkdir?path=' + encodeURIComponent(join(dirName.value)))) }, 'Make directory')),
-		h('div', { class: 'row' }, cid, cidName, h('button', { onclick: () => cid.value && cidName.value && act(() => api('POST', `/api/mfs/cp?from=${encodeURIComponent(cid.value)}&to=${encodeURIComponent(join(cidName.value))}`)) }, 'Copy here')),
+		h('div', { class: 'actions' }, file, h('button', { onclick: () => upload([...file.files]) }, 'Upload')),
+		h('div', { class: 'row' }, dirName, h('button', { onclick: () => dirName.value && act('Making the directory', () => api('POST', '/api/mfs/mkdir?path=' + encodeURIComponent(join(dirName.value)))) }, 'Make directory')),
+		h('div', { class: 'row' }, cid, cidName, h('button', { onclick: () => cid.value && cidName.value && act('Fetching from IPFS', (signal, detail) => { detail(cid.value); return api('POST', `/api/mfs/cp?from=${encodeURIComponent(cid.value)}&to=${encodeURIComponent(join(cidName.value))}`, undefined, signal); }, true) }, 'Copy here')),
 		apiBox([
 			['List a directory', curl('GET', '/api/mfs/ls?path=' + encodeURIComponent(path))],
 			['Download a file', curl('GET', '/api/mfs/read?path=' + encodeURIComponent(join('file.txt')), undefined, ' -o file.txt')],
@@ -333,7 +390,7 @@ async function pageChat(main) {
 				msg.replaceChildren();
 				const target = to.value.trim().replace(/^\/p2p\//, '');
 				try {
-					await api('POST', '/api/chat/' + target, text.value);
+					await busy('Sending the message', () => api('POST', '/api/chat/' + target, text.value));
 					text.value = '';
 					if (target === peer) { log.scrollTop = log.scrollHeight; await load(); log.scrollTop = log.scrollHeight; }
 					else location.hash = '#/chat?peer=' + target;
@@ -368,8 +425,20 @@ async function pageLogs(main) {
 // --- frame --------------------------------------------------------------------------------
 
 async function restart() {
-	try { await api('POST', '/api/node/restart'); } catch (e) { alert(e.message); }
-	setTimeout(refreshStatus, 1500);
+	const before = status.started_at;
+	try {
+		await busy('Restarting the node', async (signal, detail) => {
+			await api('POST', '/api/node/restart');
+			for (let i = 0; i < 60; i++) {
+				await new Promise(ok => setTimeout(ok, 1000));
+				await refreshStatus();
+				if (status.online && status.started_at !== before) return;
+				detail(status.online ? 'Stopping' : 'Starting');
+			}
+			throw new Error('The node is not online a minute after the restart: see the kubo log (Logs, or GET /api/logs/kubo).');
+		});
+		render();
+	} catch (e) { $('#main').prepend(errorBox(e)); }
 }
 
 async function refreshStatus() {

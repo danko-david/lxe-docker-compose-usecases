@@ -38,10 +38,14 @@ services:
     environment:
       IPFS_SHARE: /mnt/share:/shared
       IPFS_GC_INTERVAL: 12h
+      # WebDAV on port 5082; true,rw makes MFS writable through it
+      IPFS_DAV: 'true'
     ports:
       - 4001:4001/tcp
       - 4001:4001/udp
+      # the web interface and WebDAV, only on this machine
       - 127.0.0.1:5080:5080
+      - 127.0.0.1:5082:5082
     volumes:
       - ./data/ipfs:/ipfs
       - ./data/share:/mnt/share:ro
@@ -53,7 +57,9 @@ xdg-open http://127.0.0.1:5080/
 curl http://127.0.0.1:5080/api/status
 ```
 
-The files of `./data/share` appear in MFS under `/shared`, and stay in step with the directory.
+The files of `./data/share` appear in MFS under `/shared`, and stay in step with the directory. Mount
+the node as a drive through [WebDAV](#webdav): `dav://127.0.0.1:5082/` in a file manager of Linux,
+[`net use`](#windows) on Windows.
 
 ## How it runs
 
@@ -209,6 +215,31 @@ curl -X COPY -H 'Destination: /mfs/keep/rare.pdf' http://127.0.0.1:5082/ipfs/baf
 In GNOME Files or Dolphin, type `dav://127.0.0.1:5082/` into the address bar. A file is read in
 parts (`Range`), so a video plays from the middle without fetching the whole of it. A `COPY` from
 `/ipfs` into `/mfs` keeps the CID in the node, as the *Copy here* of the web interface does.
+
+### Windows
+
+Mount it as a drive, `I:` here, in a command prompt of a normal user:
+
+```bat
+net use I: http://127.0.0.1:5082 /persistent:yes
+```
+
+`127.0.0.1` is right when the container runs on the same machine (Docker Desktop); `net use I: /delete`
+takes the drive away again. To copy files onto it, set `IPFS_DAV=true,rw`; only `mfs` in it is
+writable. Two limits come from Windows (its WebClient service), not from interplanetar:
+
+- Files over 50 MB are refused. Raise the limit to 4 GB, the most Windows can do, in a command
+  prompt run as administrator:
+
+  ```bat
+  reg add "HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters" /v FileSizeLimitInBytes /t REG_DWORD /d 4294967295 /f && net stop WebClient && net start WebClient
+  ```
+
+  If it says that the service was not started, only `net start WebClient` is left to do.
+- With `IPFS_WEB_AUTHS`, Windows sends the password only over https: put a TLS proxy in front, or
+  allow it over plain http with the same command and `/v BasicAuthLevel /t REG_DWORD /d 2`.
+
+### Passwords and writing
 
 nginx serves it and asks for the users of `IPFS_WEB_AUTHS`; without them, for no password, like
 the web interface. Over a network, put a TLS proxy in front of it (`davs://`). With `rw`, the server answers `LOCK`

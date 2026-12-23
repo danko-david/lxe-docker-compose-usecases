@@ -1,0 +1,27 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1 -e IPFS_DAV=true,rw
+node=$PREFIX-n1
+wait_for 'WebDAV on port 5082' 10 "api $node GET /api/dav | grep -q '\"listening\": true'"
+echo 'the old one' | docker exec -i $node ipfs files write --create /a.txt
+
+# $1: port, $2: request line. Announces 5 MB, sends 1 MB and hangs up.
+broken_upload()
+{
+	python3 - $(web_url $node | sed -E 's#http://(.*):.*#\1#') $1 "$2" <<- 'EOF'
+		import socket, sys, time
+		s = socket.create_connection((sys.argv[1], int(sys.argv[2])))
+		s.sendall(('%s HTTP/1.1\r\nHost: x\r\nContent-Length: 5000000\r\n\r\n' % sys.argv[3]).encode() + b'x' * 1000000)
+		time.sleep(1)
+		s.close()
+	EOF
+}
+for upload in '5080 POST /api/mfs/write?path=/a.txt' '5082 PUT /mfs/a.txt'
+do
+	broken_upload ${upload%% *} "${upload#* }"
+	sleep 2
+	[ "$(docker exec $node ipfs files read /a.txt)" = 'the old one' ] || fail "the broken upload ($upload) changed the file"
+	[ "$(docker exec $node ipfs files ls /)" = a.txt ] || fail "the broken upload ($upload) left something behind: $(docker exec $node ipfs files ls /)"
+done

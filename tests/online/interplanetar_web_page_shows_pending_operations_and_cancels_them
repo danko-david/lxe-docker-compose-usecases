@@ -1,0 +1,50 @@
+#!/bin/bash
+. $(dirname $(readlink -f $0))/../lib
+. ${ROOT}/tests/interplanetar
+
+start_node n1
+node=$PREFIX-n1
+echo 'the old one' | docker exec -i $node ipfs files write --create /big.bin
+start_chrome "$(web_url $node)/#/files"
+
+chrome_eval "
+	window.sleep = ms => new Promise(ok => setTimeout(ok, ms));
+	window.button = text => [...document.querySelectorAll('button')].find(b => b.textContent === text);
+	window.fill = (hint, value) => { document.querySelector('input[placeholder^=\"' + hint + '\"]').value = value; };
+	window.choose = (...files) => { const t = new DataTransfer(); files.forEach(f => t.items.add(f)); document.querySelector('input[type=file]').files = t.files; };
+	window.dialog = () => { const d = document.querySelector('dialog.busy[open]'); return d ? d.innerText : ''; };
+	window.said = () => document.querySelector('#files-msg').innerText; 1" > /dev/null
+
+# an upload big enough to be caught on its way
+shown=$(chrome_eval "(async () => { const m = new Uint8Array(50e6); choose(new File(Array(12).fill(m), 'big.bin'));
+	button('Upload').click(); await sleep(400); const seen = dialog(); button('Cancel').click(); await sleep(1500); return seen; })()")
+grep -q 'Uploading' <<< "$shown" && grep -q 'big.bin (572.2 MiB)' <<< "$shown" || fail "no dialog names the pending upload: $shown"
+[ -z "$(chrome_eval 'dialog()')" ] || fail 'the dialog is still open after Cancel'
+[ "$(chrome_eval 'said()')" = 'Cancelled.' ] || fail "the page does not say that the upload was cancelled: $(chrome_eval 'said()')"
+sleep 2
+[ "$(docker exec $node ipfs files read /big.bin)" = 'the old one' ] || fail 'the cancelled upload changed the file'
+[ "$(docker exec $node ipfs files ls /)" = big.bin ] || fail "the cancelled upload left something behind: $(docker exec $node ipfs files ls /)"
+
+# a random CID, which nobody has: fetched until cancelled, and what is at the destination stays
+nobody=$(python3 -c 'import base64, os; print("b" + base64.b32encode(b"\x01\x55\x12\x20" + os.urandom(32)).decode().lower().rstrip("="))')
+shown=$(chrome_eval "(async () => { fill('CID', '$nobody'); fill('name here', 'big.bin'); button('Copy here').click(); await sleep(1500);
+	const seen = dialog(); button('Cancel').click(); await sleep(500); return seen; })()")
+grep -q 'Fetching from IPFS' <<< "$shown" || fail "no dialog while a CID is fetched: $shown"
+[ "$(chrome_eval 'said()')" = 'Cancelled.' ] || fail "the page does not say that the fetching was cancelled: $(chrome_eval 'said()')"
+wait_for 'Kubo to stop looking for the CID' 10 "! docker exec $node ipfs diag cmds | grep files/stat | grep -q true"
+[ "$(docker exec $node ipfs files read /big.bin)" = 'the old one' ] || fail 'the cancelled copy removed what was at its destination'
+
+# without Cancel, uploads arrive and the dialog closes by itself
+chrome_eval "choose(new File(['one'], '1.txt'), new File(['two'], '2.txt')); button('Upload').click(); 1" > /dev/null
+wait_for 'both files in MFS' 10 "[ \"\$(docker exec $node ipfs files read /2.txt)\" = two ]"
+wait_for 'the dialog to close' 5 "[ -z \"\$(chrome_eval 'dialog()')\" ]"
+[ "$(docker exec $node ipfs files read /1.txt)" = one ] || fail '1.txt was not uploaded'
+
+# a restart can not be cancelled, and is over when the node is online again
+chrome_eval "location.hash = '#/overview'; 1" > /dev/null
+sleep 2
+shown=$(chrome_eval "(async () => { button('Restart the node').click(); await sleep(900); return dialog() + (button('Cancel') ? ' CANCEL' : ''); })()")
+grep -q 'Restarting the node' <<< "$shown" || fail "no dialog during the restart: $shown"
+grep -q CANCEL <<< "$shown" && fail 'the restart offers Cancel, which would do nothing'
+wait_for 'the restart dialog to close' 60 "[ -z \"\$(chrome_eval 'dialog()')\" ]"
+api $node GET /api/status | grep -q '"online": true' || fail 'the dialog closed before the node was online'

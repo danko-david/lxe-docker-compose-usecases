@@ -38,8 +38,8 @@ services:
       - IPFS_TC_EGRESS_LIMIT
       - IPFS_P2P_LISTEN
       - IPFS_P2P_FORWARD
-      # WebDAV of /ipfs, /ipns and MFS on port 5082: true (MFS read-only), true,rw, true,nomfs, true,port=6000
-      - IPFS_DAV
+      # WebDAV of /ipfs, /ipns and MFS on port 5082: true (MFS read-only), true,rw (writable), true,nomfs, true,port=6000, false
+      - IPFS_DAV=true
       # IPFS_SCRIPT_BEFORE, _ONLINE, _CLEANUP, _EXIT: the path of an executable file, or shell commands
       # (a YAML block | for several lines);
       # IPFS_SCRIPT_CRON: crontab lines, "0 3 * * * ipfs repo verify"
@@ -53,7 +53,7 @@ services:
       - 4001:4001/udp
       # the web interface and the API: only on this machine, put a TLS proxy in front for more
       - 127.0.0.1:5080:5080
-      # WebDAV, with IPFS_DAV=true
+      # WebDAV (IPFS_DAV), only on this machine too
       - 127.0.0.1:5082:5082
     volumes:
       - ./data/ipfs:/ipfs

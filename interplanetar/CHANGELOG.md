@@ -1,3 +1,8 @@
+0.3.0:
+	- Web interface: a dialog with a progress indicator while an operation is pending (upload, copy from IPFS, move, remove, save, restart), with Cancel for uploads and for fetching a CID. A restart waits until the node is online again.
+	- An upload that is cancelled or breaks off, through the web interface, the API or WebDAV, no longer leaves a truncated file: the old file stays until all of the new one has arrived. A copy from /ipfs replaces its destination only once the content is found, and stops when the client goes away.
+	- WebDAV is on in the example of the README and in the compose file (IPFS_DAV=true, port 5082 only on this machine); the default of the image stays off.
+	- How to mount it as a drive on Windows, and to lift its limit of 50 MB a file, in the README and on the WebDAV page.
 0.2.0:
 	- WebDAV (IPFS_DAV, off by default): /ipfs/<CID>/... and /ipns/<name>/... read-only, the MFS under /mfs/..., to mount with davfs2, rclone or a file manager. Port 5082, the same users as the web interface. Options after true: rw makes /mfs writable (read-only by default), nomfs leaves it out, port=6000 another port. A COPY from /ipfs into /mfs keeps a CID in the node. A page in the web interface with its status and the commands to mount it; GET /api/dav.
 	- nginx in front of the web interface, the API and WebDAV: it checks the passwords, cuts off slow clients, limits connections and the size of API requests, streams uploads and downloads, and logs failed requests. The Python servers listen only inside the container and take only what nginx hands on (and interplanetar api).

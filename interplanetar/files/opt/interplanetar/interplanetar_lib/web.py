@@ -12,6 +12,8 @@ import mimetypes
 import os
 import re
 import secrets
+import select
+import socket
 import socketserver
 import threading
 import urllib.parse
@@ -128,6 +130,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 		self.dispatch('DELETE')
 
 	def dispatch(self, method):
+		try:
+			self.answer(method)
+		except (BrokenPipeError, ConnectionResetError):
+			self.close_connection = True  # the client is gone (a cancelled action)
+
+	def answer(self, method):
 		url = urllib.parse.urlsplit(self.path)
 		self.query = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query, keep_blank_values=True).items()}
 		if not self.auth.check(self.headers):
@@ -153,7 +161,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 		except ValueError as e:
 			self.send_json({'error': str(e)}, 400)
 		except (BrokenPipeError, ConnectionResetError):
-			pass
+			raise
 		except Exception as e:
 			state.Log('web').error('%s %s failed: %r' % (method, url.path, e))
 			self.send_json({'error': '%s %s failed: %r, see the web log' % (method, url.path, e)}, 500)
@@ -169,6 +177,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
 		if name not in self.query or self.query[name] == '':
 			raise ApiError(400, 'The parameter %s is missing' % name)
 		return self.query[name]
+
+	def gone(self):
+		"""Whether the client closed the connection while it waits for its answer."""
+		try:
+			return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+		except OSError:
+			return True
+
+	def call_while_connected(self, cmd, *args, **opts):
+		"""kubo.call, broken off when the client goes away (Cancel in the web interface)."""
+		cancel = kubo.Cancel()
+		out = {}
+
+		def work():
+			try:
+				out['answer'] = kubo.call(cmd, *args, cancel=cancel, **opts)
+			except Exception as e:
+				out['error'] = e
+		worker = threading.Thread(target=work, daemon=True)
+		worker.start()
+		cancelled = False
+		while worker.is_alive():
+			worker.join(0.5)
+			if worker.is_alive() and self.gone():
+				cancelled = True
+				cancel.cancel()
+		if cancelled:
+			raise ConnectionResetError('The client cancelled the request')
+		if 'error' in out:
+			raise out['error']
+		return out['answer']
 
 	def online(self):
 		if not self.app.node.online:
@@ -357,7 +396,12 @@ def api_mfs_cp(h):
 		src = '/ipfs/' + src
 	else:
 		src = S.mfs_path(src, 'The source')
-	kubo.copy(src, mfs(h, 'to'))
+	to = mfs(h, 'to')
+	if src.startswith(('/ipfs/', '/ipns/')):
+		# waits for the content to be found, until the client cancels; only then what is at the
+		# destination is replaced
+		h.call_while_connected('files/stat', src)
+	kubo.copy(src, to)
 	return {'ok': True}
 
 
